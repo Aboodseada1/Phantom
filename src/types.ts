@@ -40,6 +40,15 @@ export interface PhantomConfig {
   debug_clicks: boolean;
   show_overlay: boolean;
   auto_minimize: boolean;
+  ace_learning: boolean;
+}
+
+export interface AceUpdateSummary {
+  reflection: string;
+  added: number;
+  updated: number;
+  deleted: number;
+  tagged: number;
 }
 
 export interface ModelInfo {

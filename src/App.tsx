@@ -30,6 +30,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type {
+  AceUpdateSummary,
   ModelInfo,
   ObservationSummary,
   PhantomConfig,
@@ -49,6 +50,7 @@ const DEFAULT_CONFIG: PhantomConfig = {
   debug_clicks: false,
   show_overlay: true,
   auto_minimize: true,
+  ace_learning: true,
 };
 
 const QUICK_GOALS = [
@@ -107,6 +109,7 @@ export default function App() {
   const [controlSearch, setControlSearch] = useState<string>("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [rulesText, setRulesText] = useState("");
+  const [playbookText, setPlaybookText] = useState("");
   const [runTokens, setRunTokens] = useState(0);
   const [showApiKey, setShowApiKey] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -142,8 +145,27 @@ export default function App() {
       } catch {
         // ignore
       }
+      try {
+        const pb = await invoke<string>("get_playbook");
+        setPlaybookText(pb);
+      } catch {
+        // ignore
+      }
       await refreshSystemStatus();
     })();
+
+    const unlistenAce = listen<AceUpdateSummary>("phantom://ace", async (ev) => {
+      const s = ev.payload;
+      try {
+        const pb = await invoke<string>("get_playbook");
+        setPlaybookText(pb);
+      } catch {
+        // ignore
+      }
+      showToast(
+        `ACE Playbook evolved (+${s.added} tips, ${s.tagged} scored)${s.reflection ? `: ${s.reflection}` : ""}`
+      );
+    });
 
     const unlistenPromise = listen<StepEvent>("phantom://event", (ev) => {
       const data = ev.payload;
@@ -169,6 +191,7 @@ export default function App() {
 
     return () => {
       unlistenPromise.then((fn) => fn());
+      unlistenAce.then((fn) => fn());
     };
   }, []);
 
@@ -194,7 +217,8 @@ export default function App() {
     try {
       await invoke("save_config", { config: next });
       await invoke("save_rules", { content: rulesText });
-      showToast("Settings & Agent Rules saved");
+      await invoke("save_playbook", { content: playbookText });
+      showToast("Settings, Rules & ACE Playbook saved");
     } catch (e) {
       showToast(`Save failed: ${String(e)}`);
     }
@@ -1082,8 +1106,29 @@ export default function App() {
                 <textarea
                   value={rulesText}
                   onChange={(e) => setRulesText(e.target.value)}
-                  rows={7}
+                  rows={5}
                   className="w-full rounded-lg bg-[#090B10] border border-white/[0.09] focus:border-violet-500/70 focus:outline-none px-3 py-2 text-[11px] font-mono text-slate-200 leading-relaxed resize-y"
+                />
+              </div>
+
+              <div className="pt-3 border-t border-white/[0.07]">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-slate-300 font-medium">ACE Learned Playbook (playbook.md)</label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={config.ace_learning}
+                      onChange={(e) => setConfig({ ...config, ace_learning: e.target.checked })}
+                      className="accent-emerald-500"
+                    />
+                    Auto-Learn
+                  </label>
+                </div>
+                <textarea
+                  value={playbookText}
+                  onChange={(e) => setPlaybookText(e.target.value)}
+                  rows={6}
+                  className="w-full rounded-lg bg-[#090B10] border border-white/[0.09] focus:border-emerald-500/70 focus:outline-none px-3 py-2 text-[11px] font-mono text-slate-200 leading-relaxed resize-y"
                 />
               </div>
 

@@ -5,6 +5,7 @@ pub mod capture;
 pub mod eyes;
 pub mod hands;
 pub mod memory;
+pub mod playbook;
 pub mod vision;
 
 use std::path::PathBuf;
@@ -249,6 +250,16 @@ fn save_rules(content: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_playbook() -> String {
+    playbook::load_raw()
+}
+
+#[tauri::command]
+fn save_playbook(content: String) -> Result<(), String> {
+    playbook::save_raw(&content)
+}
+
+#[tauri::command]
 async fn fetch_models(config: Option<PhantomConfig>) -> Result<Vec<ModelInfo>, String> {
     let cfg = config.unwrap_or_else(PhantomConfig::load);
     let client = LlmClient::new(cfg)?;
@@ -305,6 +316,9 @@ async fn start_goal(
     let app_clone = app.clone();
     let should_minimize = config.auto_minimize && !dry_run;
     let show_overlay = config.show_overlay;
+    let ace_enabled = config.ace_learning && !dry_run;
+    let ace_config = config.clone();
+    let ace_goal = goal.clone();
 
     if should_minimize {
         if let Some(w) = app.get_webview_window("main") {
@@ -389,6 +403,37 @@ async fn start_goal(
                 hide_hud(&app_clone);
             }
         }
+
+        // Non-blocking post-run ACE Reflector+Curator pass (1 fast text-only call, 0% CPU impact).
+        if ace_enabled {
+            let app_ace = app_clone.clone();
+            tauri::async_runtime::spawn(async move {
+                let log_path = project_root().join("logs").join("latest.log");
+                let Ok(log_txt) = std::fs::read_to_string(&log_path) else {
+                    return;
+                };
+                // Only reflect on runs with >= 2 steps.
+                if log_txt.matches("[Step ").count() < 2 {
+                    return;
+                }
+                let trace: String = log_txt.chars().take(6000).collect();
+                let status_line = log_txt
+                    .lines()
+                    .find(|l| l.starts_with("Status :"))
+                    .unwrap_or("finished");
+                if let Ok(summary) =
+                    playbook::evolve_from_trace(&ace_config, &ace_goal, status_line, &trace).await
+                {
+                    if summary.added > 0
+                        || summary.updated > 0
+                        || summary.deleted > 0
+                        || summary.tagged > 0
+                    {
+                        let _ = app_ace.emit("phantom://ace", &summary);
+                    }
+                }
+            });
+        }
     });
 
     Ok(())
@@ -469,6 +514,8 @@ pub fn run() {
             save_config,
             get_rules,
             save_rules,
+            get_playbook,
+            save_playbook,
             restart_as_admin,
             fetch_models,
             observe_once,

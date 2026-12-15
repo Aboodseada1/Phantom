@@ -16,6 +16,7 @@
 - **Fullscreen Cinematic Spotlight Vignette** — Click-through (`WS_EX_TRANSPARENT` + `set_ignore_cursor_events`), non-focus-stealing (`WS_EX_NOACTIVATE`), and capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) fullscreen dark vignette where only the area around the live mouse cursor stays bright.
 - **Long-Horizon Task Memory & Resilience** — Persistent structured `TaskMemory` (`memory/latest_memory.json`) tracks plan, completed milestones, gathered research notes, current focus, next step, and progress across unlimited steps with constant-size context and exponential-backoff API retries.
 - **Editable Agent Rules (`rules.md`)** — Live-loaded on every run and editable directly inside the UI (e.g. never overwrite user tabs, always open a new tab, clean up temporary tabs).
+- **Self-Evolving ACE Playbook (`playbook.md`)** — Inspired by `ace-agent/ace` (`arXiv:2510.04618`): app-scoped learned strategies (`[id] helpful=N harmful=M :: tip`) automatically evolved in the background after runs via a single fast text-only Reflector+Curator pass (0% local CPU impact).
 - **Token Saver & Live Telemetry** — `Eco` / `Balanced` / `High` image & prompt pruning modes, live token counters, and full per-run logs (`logs/latest.log`, `logs/latest.json`, `logs/last_run/step_XX.png`).
 - **Safety First** — Global `Esc` kill switch (cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`), top-left `(0, 0)` corner `FAILSAFE`, UIPI elevation detection, and a 1-click **Run as Admin** button.
 

@@ -13,6 +13,7 @@ use crate::capture;
 use crate::eyes::{self, Observation, ObservationSummary};
 use crate::hands::{self, HandsError};
 use crate::memory::TaskMemory;
+use crate::playbook::Playbook;
 
 pub const DEFAULT_API_BASE: &str = "https://aaseada.com/api/v1";
 pub const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
@@ -123,10 +124,16 @@ pub struct PhantomConfig {
     pub debug_clicks: bool,
     pub show_overlay: bool,
     pub auto_minimize: bool,
+    #[serde(default = "default_true")]
+    pub ace_learning: bool,
 }
 
 fn default_token_mode() -> String {
     "balanced".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for PhantomConfig {
@@ -142,6 +149,7 @@ impl Default for PhantomConfig {
             debug_clicks: false,
             show_overlay: true,
             auto_minimize: true,
+            ace_learning: true,
         }
     }
 }
@@ -198,13 +206,17 @@ impl PhantomConfig {
                 cfg.max_steps = n; // 0 = unlimited
             }
         }
+        let ace = get("PHANTOM_ACE");
+        if !ace.is_empty() {
+            cfg.ace_learning = !matches!(ace.to_ascii_lowercase().as_str(), "false" | "0" | "off" | "no");
+        }
         cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
         let env_path = crate::project_root().join(".env");
         let body = format!(
-            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_MAX_STEPS={}\n",
+            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_MAX_STEPS={}\nPHANTOM_ACE={}\n",
             self.api_base.trim().trim_end_matches('/'),
             self.api_key.trim(),
             self.model.trim(),
@@ -212,6 +224,7 @@ impl PhantomConfig {
             self.detect_mode.trim(),
             self.token_mode.trim(),
             self.max_steps,
+            self.ace_learning,
         );
         fs::write(&env_path, body).map_err(|e| format!("Failed writing .env: {e}"))
     }
@@ -830,6 +843,7 @@ fn build_user_prompt(
     obs: &Observation,
     history: &[String],
     memory: &TaskMemory,
+    playbook_tips: &str,
     loop_warning: Option<&str>,
     downloads_status: &str,
     last_read_text: Option<&str>,
@@ -887,13 +901,18 @@ fn build_user_prompt(
     };
 
     let mem_block = memory.format_for_prompt();
+    let pb_block = if playbook_tips.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\nLearned Playbook (app-scoped):\n{playbook_tips}\n")
+    };
     let page_text_block = match last_read_text {
         Some(t) if !t.trim().is_empty() => format!("\nExtracted page text:\n{t}\n"),
         _ => String::new(),
     };
 
     format!(
-        "Goal: {goal}\nActive window: {:?}\nMonitor: {}x{} (offset {},{}){}\nDownloads folder: {}{}{}\n\nTask Memory:\n{}{}\nRecent steps:\n{}\n\nUI elements:\n{}\n\nReturn ONLY ONE JSON action object.",
+        "Goal: {goal}\nActive window: {:?}\nMonitor: {}x{} (offset {},{}){}\nDownloads folder: {}{}{}{}\n\nTask Memory:\n{}{}\nRecent steps:\n{}\n\nUI elements:\n{}\n\nReturn ONLY ONE JSON action object.",
         s.window_title,
         s.monitor.width,
         s.monitor.height,
@@ -903,6 +922,7 @@ fn build_user_prompt(
         downloads_status,
         elev_warn,
         loop_block,
+        pb_block,
         mem_block,
         page_text_block,
         hist,
@@ -1239,6 +1259,7 @@ where
     let mut history: Vec<String> = Vec::new();
     let mut logger = RunLogger::new(&goal, &config, dry_run);
     let mut memory = TaskMemory::new(logger.data.run_id, &goal);
+    let playbook = Playbook::load();
     let mut downloads = DownloadsTracker::new();
     let mut last_read_text: Option<String> = None;
     let mut last_sig: Option<(String, String)> = None;
@@ -1398,11 +1419,13 @@ where
         };
 
         let downloads_status = downloads.describe_changes();
+        let playbook_tips = playbook.format_for_window(&obs.summary.window_title);
         let prompt_text = build_user_prompt(
             &goal,
             &obs,
             &history,
             &memory,
+            &playbook_tips,
             loop_warn_str.as_deref(),
             &downloads_status,
             last_read_text.as_deref(),
