@@ -1,24 +1,61 @@
 # Phantom
 
-**Phantom** is a native **Rust + Tauri 2** autonomous Windows 11 desktop agent that visibly controls your real mouse and keyboard — gliding smoothly at your monitor's native refresh rate (60–360 Hz) — to complete short or multi-hour tasks end-to-end.
+**Phantom** is a native **Rust + Tauri 2** autonomous desktop agent (Windows 11 first, structured for Linux & macOS expansion) that visibly controls your real mouse and keyboard — gliding along smooth Cubic Bézier curves at your monitor's native refresh rate — to execute both quick tasks and multi-hour workflows.
 
 ---
 
-## Key Features
+## Complete Feature Reference
 
-- **Native Rust Performance** — Zero Python runtime required. Direct Win32 COM, GDI, WinRT, and ONNX Runtime bindings compiled into a standalone Windows binary.
-- **Native-Hz Cubic Bézier Cursor Gliding** — Detects your monitor's exact refresh rate (e.g. `2560×1440 @ 165Hz`) via Win32 `EnumDisplaySettingsW`, locks 1 ms multimedia timer resolution (`timeBeginPeriod(1)`), and glides along an organic Cubic Bézier arc with C² smootherstep ease-in/ease-out.
-- **3-Layer Hybrid Vision Engine**:
-  1. **Layer 1 — Win32 UI Automation (`IUIAutomation`) + Windows 11 Taskbar**: Fast (~30 ms) semantic inspection of 15 interactive control types plus taskbar buttons (`[Taskbar]`) and `TokenElevation` Admin detection.
-  2. **Layer 2 — Windows 11 Native OCR (`WinRT`)**: Offline C++ OS OCR (~65 ms) for custom-drawn UIs, modals, countdowns, and dark-mode text.
-  3. **Layer 3 — Microsoft OmniParser v2.0 ONNX (`ort`)**: Local YOLOv8 icon/button detector (~140 ms) running in parallel with WinRT OCR to box unnamed icon buttons (`☰`, `×`, `⋯`, Photoshop/AE/FL Studio tools) and fuse them with OCR labels.
-- **Full Human Input Suite** — `click`, `double_click`, `triple_click`, `right_click`, `middle_click` (with optional `Ctrl`/`Shift`/`Alt` modifiers), `hover`, `drag` (left/right/middle + modifiers), vertical & horizontal `scroll`, atomic `type_text` (click + `Ctrl+A` + type/Win32 clipboard paste + optional Enter), `press_key` (with repeat), `read_page` (native UIA text extraction), and `wait`.
-- **Fullscreen Cinematic Spotlight Vignette** — Click-through (`WS_EX_TRANSPARENT` + `set_ignore_cursor_events`), non-focus-stealing (`WS_EX_NOACTIVATE`), and capture-excluded (`WDA_EXCLUDEFROMCAPTURE`) fullscreen dark vignette where only the area around the live mouse cursor stays bright.
-- **Long-Horizon Task Memory & Resilience** — Persistent structured `TaskMemory` (`memory/latest_memory.json`) tracks plan, completed milestones, gathered research notes, current focus, next step, and progress across unlimited steps with constant-size context and exponential-backoff API retries.
-- **Editable Agent Rules (`rules.md`)** — Live-loaded on every run and editable directly inside the UI (e.g. never overwrite user tabs, always open a new tab, clean up temporary tabs).
-- **Self-Evolving ACE Playbook (`playbook.md`)** — Inspired by `ace-agent/ace` (`arXiv:2510.04618`): app-scoped learned strategies (`[id] helpful=N harmful=M :: tip`) automatically evolved in the background after runs via a single fast text-only Reflector+Curator pass (0% local CPU impact).
-- **Token Saver & Live Telemetry** — `Eco` / `Balanced` / `High` image & prompt pruning modes, live token counters, and full per-run logs (`logs/latest.log`, `logs/latest.json`, `logs/last_run/step_XX.png`).
-- **Safety First** — Global `Esc` kill switch (cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`), top-left `(0, 0)` corner `FAILSAFE`, UIPI elevation detection, and a 1-click **Run as Admin** button.
+### 1. Device Profiling (`device.rs` → `device.json`)
+- Runs **once on first startup** (and on-demand via **Settings → Re-scan**) and caches specs locally in `device.json` (git-ignored):
+  - OS & build number (e.g. `Windows 11 (Build 26300)`), CPU architecture (`x86_64` / `aarch64`), CPU model & thread count, total RAM (GB), discrete/primary GPU name, and **all connected displays** (resolution, virtual desktop offsets, and native refresh rate).
+- **Zero hardcoded display specs**: adapts automatically to 60 Hz, 75 Hz, 120 Hz, 144 Hz, 165 Hz, 240 Hz, or 360 Hz displays.
+- Injects a 1-line `## Host Device Environment` summary into the LLM prompt so Phantom always knows what OS, resolution, and hardware it is running on.
+
+### 2. Native-Hz Cubic Bézier Hands (`hands.rs`)
+- **DPI Awareness**: Calls `SetProcessDpiAwareness(2)` (`PROCESS_PER_MONITOR_DPI_AWARE`) at startup so screen, UIA, GDI, and cursor coordinates are 1:1 physical pixels.
+- **High-Precision Frame Pacing**: Reads `primary_refresh_hz` from `DeviceProfile`, temporarily enables 1 ms Win32 multimedia timer resolution (`timeBeginPeriod(1)` via an RAII guard), and uses a hybrid sleep + spin-wait loop for smooth motion on high-refresh monitors.
+- **Organic Motion**: Glides along a gentle distance-scaled Cubic Bézier arc (`0..22 px`) with C²-continuous quintic smootherstep easing (`6t⁵ - 15t⁴ + 10t³`) and adaptive duration (`0.18s–0.42s`).
+- **Full Human Input Suite**:
+  - `click`, `double_click`, `triple_click`, `right_click`, `middle_click` — 55 ms press hold so Chromium/React/Electron never drops synthetic clicks; all support optional `"modifiers": ["ctrl" | "shift" | "alt"]`.
+  - `hover` — glides without clicking to reveal hover menus/tooltips.
+  - `drag` — smooth glide to start → press & hold (`left`/`right`/`middle` + optional modifiers) → ease-in-out drag → guaranteed release even if aborted mid-drag.
+  - `scroll` — vertical (`clicks`) and horizontal (`h_clicks` via `MOUSEEVENTF_HWHEEL`), automatically clamping scroll position inside the content area (below browser tabs) and settling 240 ms after smooth-scroll.
+  - `type_text` — full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`), atomic optional target `id` (click + `Ctrl+A` in Edit/Address bars + type + optional `press_enter`), and automatic Win32 `CF_UNICODETEXT` clipboard paste (`Ctrl+V`) for long text (>60 chars or `"paste": true`).
+  - `press_key` — single keys and combos (`win+r`, `ctrl+t`, `ctrl+w`, `ctrl+alt+1`, etc.) with optional `"repeat": N` (1–20).
+- **Safety & Protection**:
+  - Global `Esc` kill switch (Win32 `GetAsyncKeyState(VK_ESCAPE)` polling every 15 ms, cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`; suppresses self-trigger when Phantom intentionally sends `escape`).
+  - Top-left `(0, 0)` corner `FAILSAFE`.
+  - **UIPI Blocked-Move Detection**: If `SetCursorPos` fails to move the cursor >4 px on a >45 px glide, immediately aborts with `BlockedByElevation` instead of burning tokens.
+  - **1-Click Run as Admin**: Relaunches Phantom elevated via Win32 `ShellExecuteW("runas")`.
+
+### 3. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
+1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:
+   - Scans 15 clickable control types (`Button`, `Edit`, `MenuItem`, `TabItem`, `ListItem`, `CheckBox`, `Hyperlink`, `ComboBox`, `Document`, `DataItem`, `TreeItem`, `SplitButton`, `RadioButton`, `HeaderItem`, `Slider`).
+   - Always includes taskbar buttons (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd`), tagged `[Taskbar]`.
+   - Checks `TokenElevation` (`is_window_elevated`) and detects active browser loading states (`IDC_WAIT`/`IDC_APPSTARTING` or visible `"Stop"` button).
+   - Provides native `read_page` text extraction (`extract_active_page_text`, up to 3,500 chars) without touching the clipboard.
+2. **Layer 2 — Windows 11 Native OCR (`WinRT`, ~50–65 ms offline)**:
+   - Uses OS-native `Windows::Media::Ocr::OcrEngine` with explicit `sbmp.Close()` buffer cleanup.
+3. **Layer 3 — Microsoft OmniParser v2.0 ONNX (`ort`, ~130 ms offline)**:
+   - Runs YOLOv8 ONNX (`models/omniparser_v2_icon_detect.onnx`) **in parallel** with WinRT OCR via `std::thread::scope`.
+   - Fuses OCR text onto OmniParser button boxes (`[Vision]`), preserves unnamed icon buttons (`[Icon]`), keeps non-numeric unmatched OCR text (`[OCR]`), and deduplicates against UIA via IoU & center-containment.
+   - Auto-triggers when active window is elevated, has `< 10` UIA controls, `< 4%` interior area coverage, or `< 5` UIA controls in the content viewport below a 165 px browser toolbar.
+
+### 4. Fullscreen Spotlight Overlay (`Hud.tsx`, `lib.rs`)
+- Replaces any intrusive top bar with a **fullscreen dark vignette** where **only the area around the real mouse cursor stays bright** (no cursor circle outline, DPI-scaled accurately via `devicePixelRatio`).
+- Tracked at your display's native refresh rate (`1000 / primary_refresh_hz` ms).
+- 100% click-through (`hud.set_ignore_cursor_events(true)` + `WS_EX_TRANSPARENT`), non-focus-stealing (`WS_EX_NOACTIVATE`), capture-excluded (`WDA_EXCLUDEFROMCAPTURE` — invisible to `BitBlt` screenshots).
+- Shrinks to `1×1` when hidden to free the GPU compositor surface, and exits cleanly when the main window closes.
+
+### 5. Long-Horizon Memory, ACE Playbook, Rules & Resilience (`brain.rs`, `memory.rs`, `playbook.rs`)
+- **Unlimited Steps by Default (`PHANTOM_MAX_STEPS=0`)**: Runs until the goal is achieved (`"Done in N steps — <summary>"`) or `Esc` is pressed.
+- **Persistent Task Memory (`memory.rs` → `memory/latest_memory.json`)**: Piggybacks optional `"memory"` deltas inside normal action JSON (zero extra API calls) tracking `plan`, `completed` milestones, `notes` (research facts), `current_focus`, `next_up`, and `progress` with constant-size context across hundreds/thousands of steps.
+- **Self-Evolving ACE Playbook (`playbook.rs` → `playbook.md`)**: Inspired by `ace-agent/ace` (`arXiv:2510.04618`). Injects only `GENERAL` + active app section (~150–250 tokens). After runs with ≥2 steps, a single non-blocking text-only Reflector+Curator call scores `[id]` bullets (`helpful`/`harmful`), applies `ADD`/`UPDATE`/`DELETE` deltas with near-duplicate filtering, and prunes harmful tips.
+- **User Rules (`rules.md`)**: Highest-priority user rules loaded fresh on every run and editable in **Settings** (never interfere with user tabs, open new tab `Ctrl+T`, clean up temporary tabs `Ctrl+W`, etc.).
+- **Downloads Verification (`DownloadsTracker`)**: Snapshots `%USERPROFILE%\Downloads` at run start and reports active `.crdownload`/`.part`/growing or newly completed files every step so Phantom never claims a download succeeded prematurely.
+- **Token Saver (`PHANTOM_TOKEN_MODE`)**: `eco` (960 px q65, 85 elements), `balanced` (1280 px q72, 120 elements), `high` (1600 px q82, 180 elements), plus automatic pruning of noisy system tray items & empty containers, live token counter in UI, and exponential-backoff API retries (4 attempts on 429/5xx/network hiccups).
+- **Zero-Leak Memory Bounds**: Strips heavy base64 preview images from React feed history (cap 150 items), keeps a rolling window of 30 step PNGs in `logs/last_run/`, compacts old step element samples after 10 steps, and cleanly terminates the process on window close.
 
 ---
 
@@ -27,106 +64,79 @@
 ```text
 Phantom/
 ├── src-tauri/
-│   ├── Cargo.toml             # Rust dependencies (tauri 2, windows 0.58, ort, reqwest, image, ab_glyph)
+│   ├── Cargo.toml             # Rust deps (tauri 2, windows 0.58, ort, reqwest, image, ab_glyph)
 │   ├── tauri.conf.json        # Main desktop window + fullscreen transparent spotlight window
 │   ├── capabilities/          # Tauri 2 window & event permissions
 │   └── src/
-│       ├── lib.rs             # Tauri commands, Win32 spotlight HUD, 1-click Admin elevation
+│       ├── lib.rs             # Tauri commands, Win32 spotlight HUD, clean exit, Run as Admin
 │       ├── main.rs            # Binary entrypoint
-│       ├── hands.rs           # Win32 DPI, 165Hz Bézier motion, SendInput mouse/keyboard, Esc kill switch
-│       ├── capture.rs         # Win32 GDI BitBlt multi-monitor capture, ab_glyph box annotation, click dots
-│       ├── eyes.rs            # Layer 1 UIA + Taskbar + elevation check + loading check + read_page
-│       ├── vision.rs          # Layer 2 WinRT Native OCR + Layer 3 OmniParser v2.0 ONNX parallel fusion
-│       ├── brain.rs           # OpenAI-compatible LLM client, Downloads tracker, loop guard, run logger
-│       └── memory.rs          # Persistent long-horizon TaskMemory (plan, milestones, research notes)
+│       ├── device.rs          # Cached cross-platform DeviceProfile (OS, CPU, RAM, GPU, displays)
+│       ├── hands.rs           # DPI=2, native-Hz Bézier motion, SendInput, UIPI check, Esc switch
+│       ├── capture.rs         # Multi-monitor GDI BitBlt capture, ab_glyph boxes, click dots
+│       ├── eyes.rs            # Layer 1 UIA + Taskbar + elevation + loading + read_page
+│       ├── vision.rs          # Layer 2 WinRT OCR ∥ Layer 3 OmniParser v2.0 ONNX fusion
+│       ├── brain.rs           # LLM client (retries), DownloadsTracker, loop guard, RunLogger
+│       ├── memory.rs          # Persistent long-horizon TaskMemory
+│       └── playbook.rs        # Native Rust ACE Playbook (app-scoped retrieval + post-run Reflector)
 ├── src/
-│   ├── App.tsx                # Main Phantom desktop control center UI (React + Tailwind v4 + Lucide)
-│   ├── Hud.tsx                # Fullscreen dark vignette + live mouse spotlight overlay
+│   ├── App.tsx                # Control center UI (Goal, Live Feed, Vision/Controls/Memory/Click, Settings)
+│   ├── Hud.tsx                # Fullscreen dark vignette + live native-Hz mouse spotlight
 │   ├── types.ts               # Shared TypeScript interfaces
 │   └── styles.css             # Tailwind v4 theme & scrollbar styling
-├── rules.md                   # User-editable high-priority agent rules (loaded every run)
+├── rules.md                   # User-editable permanent agent rules
+├── playbook.md                # Self-evolving ACE learned playbook
 ├── .env.example               # Configuration template (copy to .env — never commit .env!)
-├── ARCHITECTURE.md            # Deep-dive technical architecture & design notes
+├── README.md                  # Full user & developer documentation
+├── ARCHITECTURE.md            # Technical architecture, IPC commands, events & data flows
+├── CHANGELOG.md               # Complete step-by-step history of every feature & fix
 └── legacy-py/                 # Archived Stage 1–3 Python prototype (reference only)
 ```
 
 ---
 
-## Prerequisites
+## Configuration (`.env`)
 
-- **Windows 11** (64-bit, WebView2 Runtime included with Windows 11)
-- **Rust** (stable `x86_64-pc-windows-msvc`) + Visual Studio 2022 C++ Build Tools
-- **Node.js 20+** & `npm`
+Copy `.env.example` to `.env` (or configure in **Phantom → Settings**):
 
----
-
-## Setup & Configuration
-
-1. **Install frontend dependencies**:
-   ```powershell
-   npm install
-   ```
-
-2. **Create `.env` from `.env.example`**:
-   ```powershell
-   Copy-Item .env.example .env
-   ```
-   Edit `.env` with your OpenAI-compatible API endpoint and key (or configure inside **Phantom → Settings**):
-   ```dotenv
-   PHANTOM_API_BASE=https://your-endpoint/api/v1
-   PHANTOM_API_KEY=your_api_key_here
-   PHANTOM_MODEL=qwen/qwen3.8-27b
-   PHANTOM_VISION=auto
-   PHANTOM_DETECT=auto
-   PHANTOM_TOKEN_MODE=balanced
-   PHANTOM_MAX_STEPS=0
-   ```
-
-3. **Optional Layer 3 Icon Model (OmniParser v2.0 ONNX)**:
-   Place `omniparser_v2_icon_detect.onnx` (from `onnx-community/OmniParser-v2.0_icon_detect`) in `models/omniparser_v2_icon_detect.onnx`. Without it, Phantom still runs Layer 1 (UIA + Taskbar) and Layer 2 (Windows 11 Native WinRT OCR) seamlessly.
+| Variable | Default | Description |
+|---|---|---|
+| `PHANTOM_API_BASE` | `https://aaseada.com/api/v1` | OpenAI-compatible API base URL |
+| `PHANTOM_API_KEY` | *(required)* | Bearer API key (never committed to Git) |
+| `PHANTOM_MODEL` | `qwen/qwen3.8-27b` | Primary VLM/LLM model ID |
+| `PHANTOM_VISION` | `auto` | `auto` \| `on` \| `off` (send annotated screenshots to LLM) |
+| `PHANTOM_DETECT` | `auto` | `auto` (3-layer fallback) \| `always` (UIA+OCR+Icons) \| `off` (UIA only) |
+| `PHANTOM_TOKEN_MODE` | `balanced` | `eco` (960 px) \| `balanced` (1280 px) \| `high` (1600 px) |
+| `PHANTOM_MAX_STEPS` | `0` | `0` = Unlimited until goal completes, or `1..10000` |
+| `PHANTOM_ACE` | `true` | Enable background post-run ACE Playbook self-learning |
 
 ---
 
 ## Running & Building
 
 ```powershell
-# Development mode (hot-reload React UI + Rust backend)
+# Install frontend dependencies
+npm install
+
+# Development mode (hot-reload UI + Rust backend)
 npm run tauri dev
 
-# Build standalone release executable (embeds frontend into phantom.exe)
+# Build standalone release executable (embeds dist/ inside phantom.exe)
 npx tauri build --no-bundle
 
-# Launch the built standalone app
+# Run standalone app
 .\src-tauri\target\release\phantom.exe
+
+# Run Rust verification suite
+Set-Location src-tauri; cargo test -- --nocapture
 ```
 
-> **Elevated Apps (Task Manager, installers, Regedit, Admin terminals):** Windows UIPI blocks input from standard processes into elevated windows. Click **Run as Admin** in Phantom's title bar to relaunch elevated whenever needed.
-
 ---
 
-## Agent Action Schema
+## Runtime Folders & Files (Git-Ignored)
 
-Each LLM turn returns a single JSON object. Any action can also include an optional `"memory"` object to update Phantom's persistent long-horizon memory at zero extra API cost.
-
-| Action | Fields | Description |
-|---|---|---|
-| `click` | `id` or `x, y`, optional `modifiers` | Left-click target (supports `ctrl`/`shift`/`alt`) |
-| `double_click` / `triple_click` | `id` or `x, y`, optional `modifiers` | 2× or 3× left-click |
-| `right_click` / `middle_click` | `id` or `x, y`, optional `modifiers` | Context menu or middle-click |
-| `hover` | `id` or `x, y` | Glide cursor without clicking |
-| `drag` | `from_id`/`from_x,from_y`, `to_id`/`to_x,to_y`, optional `button`, `modifiers` | Smooth press-drag-release |
-| `type_text` | `text`, optional `id`/`x,y`, `press_enter`, `clear`, `paste` | Atomic click → select → type/paste → optional Enter |
-| `press_key` | `combo`, optional `repeat` | Single key or hotkey (e.g. `ctrl+t`, `win+r`, `ctrl+w`) |
-| `scroll` | `clicks` (vertical), `h_clicks` (horizontal), optional `id`/`x,y` | Smooth scroll inside content area |
-| `read_page` | *(none)* | Extracts up to 3,500 chars of visible UIA page text |
-| `wait` | `seconds` (0.1–10.0) | Explicit wait for loaders/countdowns/dialogs |
-| `done` / `fail` | `summary` / `reason` | Complete or terminate the task |
-
----
-
-## Runtime Folders (Git-Ignored)
-
-- `logs/` — Automatic per-run logs (`latest.log`, `latest.json`, `run_<id>.json`, and `last_run/step_XX.png`).
-- `memory/` — Persistent task memory (`latest_memory.json`, `task_<id>.json`).
-- `debug/` — Latest annotated vision capture (`annotated.png`) and optional pre-click crosshair targets (`click_###.png`, `last_click.png`).
-- `models/` — Local ONNX model weights (`omniparser_v2_icon_detect.onnx`).
+- `.env` — Local API credentials & settings.
+- `device.json` — Cached host OS, CPU, RAM, GPU, and display specs.
+- `logs/` — `latest.log`, `latest.json`, `run_<id>.json`, and rolling last 30 screenshots in `last_run/`.
+- `memory/` — `latest_memory.json` and `task_<id>.json`.
+- `debug/` — `annotated.png`, `last_click.png`, `click_###.png`.
+- `models/` — `omniparser_v2_icon_detect.onnx` (optional Layer 3 icon model).

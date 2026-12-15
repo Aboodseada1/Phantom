@@ -1,10 +1,10 @@
 # Phantom Architecture
 
-This document explains how Phantom's Rust backend, 3-layer vision system, high-refresh input engine, spotlight overlay, and long-horizon memory fit together.
+Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC command, event stream, and memory management mechanism in Phantom.
 
 ---
 
-## System Overview
+## System Diagram
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
@@ -12,75 +12,106 @@ This document explains how Phantom's Rust backend, 3-layer vision system, high-r
 │  ┌──────────────────────────────┐   ┌────────────────────────────────┐  │
 │  │  Main Control Center (React) │   │ Fullscreen Spotlight (Hud.tsx) │  │
 │  │  - Mission Goal & Presets    │   │ - Dark vignette + bright mouse │  │
-│  │  - Live Agent Feed & Tokens  │   │ - WS_EX_TRANSPARENT            │  │
-│  │  - Vision / Controls / Mem   │   │ - WS_EX_NOACTIVATE             │  │
-│  │  - Settings & rules.md       │   │ - WDA_EXCLUDEFROMCAPTURE       │  │
+│  │  - Live Feed & Token Counter │   │ - set_ignore_cursor_events     │  │
+│  │  - Vision/Controls/Mem/Click │   │ - WS_EX_TRANSPARENT|NOACTIVATE │  │
+│  │  - Settings (Rules/ACE/Dev)  │   │ - WDA_EXCLUDEFROMCAPTURE       │  │
 │  └──────────────┬───────────────┘   └───────────────▲────────────────┘  │
-│                 │ Tauri invoke / events              │ 165Hz cursor IPC │
+│                 │ Tauri invoke / events              │ Native-Hz IPC    │
 │  ┌──────────────▼────────────────────────────────────┴───────────────┐  │
 │  │                      Rust Core (src-tauri/src/)                   │  │
 │  │                                                                   │  │
-│  │  brain.rs ──► OpenAI-compatible LLM (reqwest + backoff retries)   │  │
-│  │     │         + rules.md + DownloadsTracker + RunLogger           │  │
-│  │     ├──► memory.rs  (persistent TaskMemory: plan, notes, progress)│  │
-│  │     ├──► eyes.rs    (Layer 1 UIA + Taskbar + Elevation + Loading) │  │
-│  │     │      ├──► capture.rs (Win32 GDI BitBlt + ab_glyph boxes)    │  │
-│  │     │      └──► vision.rs  (Layer 2 WinRT OCR ∥ Layer 3 ONNX)     │  │
-│  │     └──► hands.rs   (DPI=2, Native-Hz Bézier, SendInput, Esc)     │  │
+│  │  device.rs ──► Probes & caches OS/CPU/RAM/GPU/Displays once       │  │
+│  │  brain.rs  ──► OpenAI-compat LLM (retries, backoff, Esc select!)  │  │
+│  │     │          + rules.md + DownloadsTracker + RunLogger          │  │
+│  │     ├──► playbook.rs (ACE: app-scoped tips + post-run Reflector)  │  │
+│  │     ├──► memory.rs   (persistent TaskMemory: plan/notes/progress) │  │
+│  │     ├──► eyes.rs     (L1 UIA + Taskbar + Elev + Loading + Text)   │  │
+│  │     │      ├──► capture.rs (Multi-mon GDI BitBlt + ab_glyph)      │  │
+│  │     │      └──► vision.rs  (L2 WinRT OCR ∥ L3 OmniParser ONNX)    │  │
+│  │     └──► hands.rs    (DPI=2, Native-Hz Bézier, SendInput, UIPI)   │  │
 │  └───────────────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 1. DPI-Aware Native-Hz Input (`hands.rs`)
+## Module Breakdown
 
-- **Per-Monitor DPI Awareness**: Calls `SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE)` (`2`) once at startup so all screen coordinates, UIA bounding boxes, GDI captures, and `SetCursorPos` targets share identical physical pixel coordinates (e.g. `2560×1440` even under 125%–200% Windows scaling).
-- **Native Refresh Rate Pacing**: Queries `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` for `dmDisplayFrequency` (e.g. `165 Hz`). During glides, `timeBeginPeriod(1)` raises Windows timer granularity from 15.6 ms to 1 ms, paired with a hybrid sleep + spin-wait loop for jitter-free frame pacing.
-- **Organic Cubic Bézier Gliding**: Computes a subtle distance-scaled perpendicular arc (`0..22 px`) with C²-continuous quintic smootherstep easing (`6t⁵ - 15t⁴ + 10t³`), checking `Esc` and top-left `FAILSAFE` every frame.
-- **Reliable Input Delivery**:
-  - `55 ms` mouse press hold so Chromium/React/Electron frames never coalesce/drop synthetic clicks.
-  - Full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`) for character typing + Win32 `CF_UNICODETEXT` clipboard paste for strings >60 characters.
-  - Safe `drag` always releases held mouse buttons and modifier keys even if `Esc` aborts mid-drag.
-  - **UIPI Blocked-Move Detection**: If `SetCursorPos` fails to move the cursor >4 px on a >45 px glide, returns `HandsError::BlockedByElevation` immediately instead of looping silently on an Admin window.
+### 1. `device.rs` — Cross-Platform-Ready Device Profiler
+- **First-Run Probe & Cache**: `DeviceProfile::get()` checks in-memory cache → `device.json` (validating OS match & valid fields) → falls back to `DeviceProfile::rescan()`.
+- **Windows Probes**:
+  - OS & Build: Registry `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber` (≥22000 → Windows 11).
+  - CPU: Registry `ProcessorNameString` + `std::thread::available_parallelism()`.
+  - RAM: `GlobalMemoryStatusEx`.
+  - GPU & Displays: `EnumDisplayDevicesW` (prefers discrete NVIDIA/AMD GPU names when multiple adapters exist) + `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` for every active monitor's `(left, top, width, height, dmDisplayFrequency)`.
+- **Linux / macOS Readiness**: Isolated behind `#[cfg(target_os = "windows")]` / `#[cfg(not(target_os = "windows"))]` so macOS/Linux probes plug straight in without touching downstream modules.
+
+### 2. `hands.rs` — Native-Hz Bézier Input & Safety
+- **DPI**: `SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE)` once at startup.
+- **Native-Hz Motion**:
+  - Reads `DeviceProfile::get().primary_refresh_hz`.
+  - RAII `HighResTimerGuard` calls `timeBeginPeriod(1)` on entry and `timeEndPeriod(1)` on drop.
+  - Evaluates a Cubic Bézier trajectory with subtle perpendicular arc (`min(22px, dist * 0.035)`) parameterized by C² quintic smootherstep `t³(t(6t - 15) + 10)`.
+  - Hybrid frame pacing: sleeps until `rem <= 2ms`, then `spin_loop()` for sub-millisecond accuracy on 120–360 Hz displays.
+- **Click & Drag Reliability**:
+  - `55 ms` mouse press hold prevents Chromium/React/Electron input coalescing.
+  - `drag()` guarantees releasing held buttons and modifier keys even if `Esc` or `FAILSAFE` aborts mid-drag.
+  - `paste_text()` writes UTF-16 to Win32 clipboard (`CF_UNICODETEXT`) and fires `Ctrl+V` for long text (>60 chars or `paste: true`).
+- **Safety**:
+  - Dedicated `phantom-esc-killswitch` thread polls `GetAsyncKeyState(VK_ESCAPE)` every 15 ms; synthetic `press_key("escape")` sets a suppression window (450 ms before + 250 ms after release).
+  - `check_failsafe()` aborts if cursor enters `(0..=1, 0..=1)`.
+  - Post-glide UIPI check returns `HandsError::BlockedByElevation` if cursor moved `<4 px` on a `>45 px` target move.
+
+### 3. `capture.rs` — Multi-Monitor Capture & Rendering
+- `EnumDisplayMonitors` + `GetMonitorInfoW` enumerates all monitors with negative/positive virtual desktop offsets.
+- `BitBlt` + top-down 32-bit `GetDIBits` captures 2560×1440 in ~12 ms and strictly cleans up `SelectObject` / `DeleteObject` / `DeleteDC` / `ReleaseDC`.
+- `ab_glyph` renders anti-aliased Segoe UI Bold labels onto vivid red (UIA/Taskbar) and orange-red (Vision/OCR/Icon) 2 px bounding boxes, saving `debug/annotated.png`.
+
+### 4. `eyes.rs` & `vision.rs` — 3-Layer Hybrid Vision
+- **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` scans 15 control types on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`. Checks `TokenElevation`, busy cursor (`IDC_WAIT`/`IDC_APPSTARTING`), browser `"Stop"` loading button, and implements `extract_active_page_text()` (`read_page`).
+- **Layer 2 (`vision.rs`)**: Windows 11 Native WinRT `OcrEngine` (~50–65 ms offline). Explicitly calls `sbmp.Close()` after recognition.
+- **Layer 3 (`vision.rs`)**: `ort` (`2.0.0-rc.10`) runs `models/omniparser_v2_icon_detect.onnx` (640×640 letterbox YOLOv8, 6 intra-op threads, NumPy-style NMS, ~130 ms) **in parallel** with WinRT OCR via `std::thread::scope`.
+- **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
+
+### 5. `brain.rs`, `memory.rs`, `playbook.rs` — Agent Brain & Learning
+- **Zero Artificial Delays**: Only a 60 ms OS input flush after normal actions (240 ms after `scroll` so smooth-scroll finishes before UIA capture). The LLM's own thinking time + explicit `wait` actions drive pacing.
+- **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.
+- **TaskMemory (`memory.rs`)**: Piggybacks optional `"memory"` updates in action JSON and writes `memory/latest_memory.json` + `memory/task_<id>.json`.
+- **ACE Playbook (`playbook.rs`)**: App-scoped retrieval injects only `GENERAL` + active app section (max 12 bullets ranked by `helpful - harmful`). After runs with ≥2 steps, spawns a non-blocking background Reflector+Curator pass (text-only `openai/gpt-oss-120b` on `aaseada.com`) to update bullet scores and apply deduplicated `ADD`/`UPDATE`/`DELETE` deltas to `playbook.md`.
+- **DownloadsTracker (`brain.rs`)**: Snapshots `%USERPROFILE%\Downloads` at start of run and diffs every step for `.crdownload`/`.part`/growing/new files.
 
 ---
 
-## 2. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
+## Tauri IPC Contract (`lib.rs`)
 
-1. **Capture (`capture.rs`)**:
-   - Multi-monitor enumeration via `EnumDisplayMonitors`, picking the physical monitor with largest overlap with the active window (handles negative/positive monitor offsets).
-   - Win32 GDI `BitBlt` + top-down 32-bit `GetDIBits` (~12 ms at `2560×1440`).
-   - `ab_glyph` draws crisp anti-aliased numbered boxes (`Segoe UI Bold`): vivid red for UIA/Taskbar, orange-red for Vision/OCR/Icon detections.
-2. **Layer 1 (`eyes.rs`)**:
-   - Native COM `IUIAutomation` scans the foreground window (15 clickable control types) plus `Shell_TrayWnd` / `Shell_SecondaryTrayWnd` (`[Taskbar]`).
-   - Detects elevated foreground processes via `OpenProcessToken` + `TokenElevation` (`ERROR_ACCESS_DENIED` from non-admin indicates elevation).
-   - Detects browser loading states (`IDC_WAIT`/`IDC_APPSTARTING` cursor or visible `"Stop"` toolbar button).
-   - Provides `extract_active_page_text()` for the `read_page` action.
-3. **Layers 2 & 3 (`vision.rs`)**:
-   - Triggered automatically in `auto` mode whenever the active window is elevated, has `< 10` UIA controls, has `< 4%` interior UIA coverage, or has `< 5` controls in the content viewport below a 165 px browser toolbar.
-   - Runs **Windows 11 Native WinRT OCR** (`Windows::Media::Ocr::OcrEngine`, ~50–65 ms) and **Microsoft OmniParser v2.0 YOLOv8 ONNX** (`ort`, ~130 ms) **in parallel** via `std::thread::scope`.
-   - Fuses OCR text onto OmniParser button boxes (`[Vision]`), retains unnamed icon buttons (`[Icon]`) and non-numeric unmatched text labels (`[OCR]`), and deduplicates against UIA via IoU & center-containment checks.
+### Commands (`invoke`)
+| Command | Arguments | Returns | Purpose |
+|---|---|---|---|
+| `get_system_status` | *(none)* | `SystemStatus` | Device profile, admin flag, OmniParser presence, running state, last click preview |
+| `rescan_device` | *(none)* | `DeviceProfile` | Re-probe OS/CPU/RAM/GPU/displays and rewrite `device.json` |
+| `get_config` / `save_config` | `PhantomConfig` | `PhantomConfig` / `()` | Read/write `.env` |
+| `get_rules` / `save_rules` | `content: String` | `String` / `()` | Read/write `rules.md` |
+| `get_playbook` / `save_playbook` | `content: String` | `String` / `()` | Read/write `playbook.md` |
+| `fetch_models` | `config?` | `Vec<ModelInfo>` | Query `GET /models` from configured endpoint |
+| `observe_once` | `delay_ms, detect_mode, hide_self` | `ObservationSummary` | One-shot capture & 3-layer inspection |
+| `start_goal` | `goal, dry_run, config` | `()` | Launch async agent loop + fullscreen spotlight |
+| `stop_goal` | *(none)* | `()` | Trigger global `Esc` kill switch & hide spotlight |
+| `restart_as_admin` | *(none)* | `()` | Relaunch `phantom.exe` elevated via UAC (`runas`) |
+| `test_hands_notepad` | `debug_clicks` | `String` | Stage 1 visible glide & Notepad test |
 
----
-
-## 3. Fullscreen Spotlight Overlay (`lib.rs`, `Hud.tsx`)
-
-- The secondary Tauri window (`label: "hud"`) spans the entire primary monitor at `(0, 0)` with:
-  - `hud.set_ignore_cursor_events(true)` (propagates click-through through WebView2's child HWNDs).
-  - `WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST`.
-  - `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` — visible to the user, completely invisible to GDI `BitBlt` screen captures.
-- A Rust cursor tracker streams physical cursor coordinates at the monitor's native refresh rate; `Hud.tsx` divides by `window.devicePixelRatio` to lock the bright radial spotlight dead-center over the real cursor.
+### Events (`listen`)
+- `phantom://event` (`StepEvent`) — Live lifecycle/step feed (`started`, `observing`, `thinking`, `acting`, `finished`, `aborted`, `error`) + token counts + latest observation & memory.
+- `phantom://hud` (`HudState`) — Updates fullscreen spotlight perimeter aura state.
+- `phantom://cursor` (`CursorPayload`) — Streams physical `(x, y)` at native display Hz to the spotlight overlay.
+- `phantom://ace` (`AceUpdateSummary`) — Notifies UI when background ACE reflection evolves `playbook.md`.
 
 ---
 
-## 4. Agent Loop, Memory & Token Efficiency (`brain.rs`, `memory.rs`)
-
-- **Rules (`rules.md`)**: Reloaded from disk at the start of every run and appended as highest-priority rules in the system prompt.
-- **Persistent Memory (`memory.rs`)**: Piggybacks optional `"memory"` deltas inside every action JSON (zero extra LLM calls) and persists to `memory/latest_memory.json`. Rolling raw step history is capped at 6 recent steps while structured `TaskMemory` preserves plans, completed milestones, research notes, and progress indefinitely for multi-hour runs.
-- **Token Budget (`PHANTOM_TOKEN_MODE`)**:
-  - `eco`: 960 px JPEG (q65), max 85 pruned elements
-  - `balanced` *(default)*: 1280 px JPEG (q72), max 120 pruned elements
-  - `high`: 1600 px JPEG (q82), max 180 pruned elements
-  - Automatically strips noisy system tray items (clock, battery, network, volume) unless mentioned in the goal and truncates overly long labels.
-- **Resilience**: Exponential backoff (up to 4 retries) on HTTP 429 / 5xx / transient network errors, with immediate `Esc` cancellation via `tokio::select!`.
+## Lifecycle & Memory Guarantees
+- **Clean Exit**: Closing `"main"` triggers `hands::trigger_abort()`, hides/shrinks `"hud"`, and calls `app.exit(0)` (zero zombie processes).
+- **Idle VRAM/RAM**: Hidden `"hud"` window shrinks to `1×1` so WebView2 drops its fullscreen GPU swapchain.
+- **Bounded Multi-Hour Runs**:
+  - React feed strips `observation`/`memory` payloads from past items and caps at 150 entries.
+  - `RunLogger` keeps a rolling window of 30 PNGs in `logs/last_run/`, clears `elements_sample` after 10 steps, and caps in-memory log entries at 250.
+  - `TaskMemory` caps `completed` (30), `notes` (40), and `plan` (20) items.
+  - `Playbook` auto-prunes harmful bullets (`harmful >= 3 && harmful > helpful`) and caps total bullets at 60.
