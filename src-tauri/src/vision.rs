@@ -119,7 +119,7 @@ pub fn has_omniparser_model() -> bool {
 // ---------------------------------------------------------------------------
 // Layer 2: Windows 11 Native WinRT OCR (~50-65ms offline)
 // ---------------------------------------------------------------------------
-fn run_winrt_ocr(crop: &RgbImage) -> Vec<(String, [i32; 4])> {
+fn run_winrt_ocr(crop: &RgbImage) -> Vec<(String, [i32; 4], bool)> {
     let (w, h) = crop.dimensions();
     if w < 8 || h < 8 {
         return Vec::new();
@@ -176,33 +176,72 @@ fn run_winrt_ocr(crop: &RgbImage) -> Vec<(String, [i32; 4])> {
         return Vec::new();
     };
 
+    const MENU_BAR_KEYWORDS: &[&str] = &[
+        "file", "edit", "view", "add", "insert", "options", "tools", "help", "window",
+        "patterns", "layer", "image", "filter", "select", "format", "project", "track",
+        "clip", "mix", "render", "effect", "composition", "plugins", "audio", "midi",
+    ];
+    let top_menu_band = ((h as f32) * 0.14).max(110.0) as i32;
+
     let mut out = Vec::new();
     for line in lines {
         let Ok(words) = line.Words() else { continue };
-        let mut parts = Vec::new();
+        let mut word_items: Vec<(String, [i32; 4])> = Vec::new();
         let mut x1 = i32::MAX;
         let mut y1 = i32::MAX;
         let mut x2 = i32::MIN;
         let mut y2 = i32::MIN;
 
         for word in words {
-            if let Ok(t) = word.Text() {
-                let ts = t.to_string();
-                if !ts.trim().is_empty() {
-                    parts.push(ts);
-                }
+            let txt = word
+                .Text()
+                .map(|t| t.to_string().trim().to_string())
+                .unwrap_or_default();
+            if txt.is_empty() {
+                continue;
             }
             if let Ok(br) = word.BoundingRect() {
-                x1 = x1.min(br.X.floor() as i32);
-                y1 = y1.min(br.Y.floor() as i32);
-                x2 = x2.max((br.X + br.Width).ceil() as i32);
-                y2 = y2.max((br.Y + br.Height).ceil() as i32);
+                let wx1 = br.X.floor() as i32;
+                let wy1 = br.Y.floor() as i32;
+                let wx2 = (br.X + br.Width).ceil() as i32;
+                let wy2 = (br.Y + br.Height).ceil() as i32;
+                x1 = x1.min(wx1);
+                y1 = y1.min(wy1);
+                x2 = x2.max(wx2);
+                y2 = y2.max(wy2);
+                if wx2 > wx1 + 3 && wy2 > wy1 + 3 {
+                    word_items.push((txt, [wx1, wy1, wx2, wy2]));
+                }
             }
         }
 
-        let text = parts.join(" ").trim().to_string();
-        if !text.is_empty() && x2 > x1 + 3 && y2 > y1 + 3 {
-            out.push((text, [x1, y1, x2, y2]));
+        if word_items.is_empty() || x2 <= x1 + 3 || y2 <= y1 + 3 {
+            continue;
+        }
+
+        // If this OCR line is a horizontal app menu bar near the top of the window
+        // (e.g. "FILE EDIT ADD PATTERNS VIEW OPTIONS TOOLS HELP" in FL Studio / Photoshop / AE),
+        // split it into individual clickable word boxes so clicking "FILE" hits FILE dead-center!
+        let menu_hits = word_items
+            .iter()
+            .filter(|(w, _)| {
+                let lw = w.to_ascii_lowercase();
+                MENU_BAR_KEYWORDS.contains(&lw.as_str())
+            })
+            .count();
+        let is_menu_bar = y1 <= top_menu_band && word_items.len() >= 3 && menu_hits >= 2;
+
+        if is_menu_bar {
+            for (wt, wr) in word_items {
+                out.push((wt, wr, true));
+            }
+        } else {
+            let text = word_items
+                .iter()
+                .map(|(w, _)| w.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push((text, [x1, y1, x2, y2], false));
         }
     }
     out
@@ -344,9 +383,9 @@ pub fn detect_visual_elements(
         )
     });
 
-    let ocr_items: Vec<(String, [i32; 4])> = ocr_raw
+    let ocr_items: Vec<(String, [i32; 4], bool)> = ocr_raw
         .into_iter()
-        .map(|(t, r)| (t, [r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy]))
+        .map(|(t, r, is_menu)| (t, [r[0] + ox, r[1] + oy, r[2] + ox, r[3] + oy], is_menu))
         .collect();
     let icon_items: Vec<(f32, [i32; 4])> = icon_raw
         .into_iter()
@@ -356,20 +395,28 @@ pub fn detect_visual_elements(
     let mut fused: Vec<VisualBox> = Vec::new();
     let mut used_ocr = vec![false; ocr_items.len()];
 
-    // 1. Attach OCR text to OmniParser v2 boxes
+    // 1. Attach OCR text to OmniParser v2 boxes (but NEVER re-merge split top-menu-bar words!)
     for &(conf, irect) in &icon_items {
-        let mut matched: Vec<(i32, i32, &str)> = Vec::new();
-        for (idx, (txt, orect)) in ocr_items.iter().enumerate() {
+        let mut matched: Vec<(usize, i32, i32, &str, bool)> = Vec::new();
+        for (idx, (txt, orect, is_menu)) in ocr_items.iter().enumerate() {
             if center_in(*orect, irect) || containment(*orect, irect) >= 0.5 {
-                matched.push((orect[1] / 10, orect[0], txt.as_str()));
-                used_ocr[idx] = true;
+                matched.push((idx, orect[1] / 10, orect[0], txt.as_str(), *is_menu));
             }
         }
+        let menu_word_count = matched.iter().filter(|m| m.4).count();
+        if menu_word_count >= 2 {
+            // Skip this wide menu-bar container box so each individual menu word ("FILE", "EDIT", ...)
+            // stays its own exact clickable MenuItem box!
+            continue;
+        }
         if !matched.is_empty() {
-            matched.sort_by_key(|m| (m.0, m.1));
+            for m in &matched {
+                used_ocr[m.0] = true;
+            }
+            matched.sort_by_key(|m| (m.1, m.2));
             let label = matched
                 .into_iter()
-                .map(|m| m.2)
+                .map(|m| m.3)
                 .collect::<Vec<_>>()
                 .join(" ");
             fused.push(VisualBox {
@@ -390,10 +437,20 @@ pub fn detect_visual_elements(
         }
     }
 
-    // 2. Keep unmatched meaningful OCR text labels
+    // 2. Keep unmatched meaningful OCR text labels (including split menu-bar items)
     let has_icons = !icon_items.is_empty();
-    for (idx, (txt, orect)) in ocr_items.iter().enumerate() {
+    for (idx, (txt, orect, is_menu)) in ocr_items.iter().enumerate() {
         if used_ocr[idx] {
+            continue;
+        }
+        if *is_menu {
+            fused.push(VisualBox {
+                kind: "MenuItem".into(),
+                name: txt.clone(),
+                rect: *orect,
+                source: "ocr".into(),
+                score: 0.92,
+            });
             continue;
         }
         let clean = txt.trim();

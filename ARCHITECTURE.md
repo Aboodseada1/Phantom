@@ -71,7 +71,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 
 ### 4. `eyes.rs` & `vision.rs` — 3-Layer Hybrid Vision
 - **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` uses a native C++ `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across 15 clickable control types (capped at 800 elements) on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`, preventing multi-second COM enumeration stalls inside huge Word/Office documents. Checks `TokenElevation`, busy cursor (`IDC_WAIT`/`IDC_APPSTARTING`), browser `"Stop"` loading button, and implements `extract_active_page_text()` (`read_page`).
-- **Layer 2 (`vision.rs`)**: Windows 11 Native WinRT `OcrEngine` (~50–65 ms offline). Explicitly calls `sbmp.Close()` after recognition.
+- **Layer 2 (`vision.rs`)**: Windows 11 Native WinRT `OcrEngine` (~50–65 ms offline). Explicitly calls `sbmp.Close()` after recognition, and splits horizontal top-14% app menu bars into individual clickable `MenuItem` word boxes (protected from OmniParser container re-merging) so clicking `FILE`/`EDIT`/`VIEW` in custom-drawn apps (FL Studio, Photoshop, After Effects) hits dead-center on any resolution.
 - **Layer 3 (`vision.rs`)**: `ort` (`2.0.0-rc.10`) runs `models/omniparser_v2_icon_detect.onnx` (640×640 letterbox YOLOv8, 6 intra-op threads, NumPy-style NMS, ~130 ms) **in parallel** with WinRT OCR via `std::thread::scope`.
 - **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
 

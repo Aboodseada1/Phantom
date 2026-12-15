@@ -4,6 +4,13 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.8.1] — Mouse-First Rule & Individual Menu-Bar OCR Word Splitting
+- **Mouse-First UI Rule (`rules.md`, `brain.rs`, `playbook.md`)**:
+  - Prioritizes clicking visible UI menus, buttons, and icons with the mouse over guessing app-specific keyboard shortcuts; restricts `press_key` to universal shortcuts (`ctrl+t`, `ctrl+w`, `ctrl+c`, `ctrl+v`, `enter`, `escape`, `space`).
+  - Removed the incorrect FL Studio `shift+ctrl+m` hint (which triggers Export/Save As MIDI in FL Studio!) and replaced it with mouse-clicking `FILE` → `Import` → `MIDI file...`.
+- **Resolution-Independent Menu-Bar OCR Splitting (`vision.rs`)**:
+  - When WinRT OCR detects a horizontal app menu bar in the top 14% of a window (e.g. `FILE EDIT ADD PATTERNS VIEW OPTIONS TOOLS HELP` in FL Studio, Photoshop, After Effects, Premiere, Blender), splits it into individual clickable `MenuItem` word boxes and prevents OmniParser fusion from re-merging them into a single wide container — so clicking `FILE` hits `FILE` dead-center on any screen resolution.
+
 ## [v0.8] — Resolution-Independent `0..1000` Grounding, `batch` Macros, Blind-Fallback Guard & 9 Power Tools
 - **Resolution-Independent `0..1000` Coordinate System (`capture.rs`, `brain.rs`)**:
   - Works identically on **any display, resolution, DPI, or multi-monitor offset** (`720p`, `1080p`, `1440p`, `4K`, ultrawide, negative-offset secondary monitors).

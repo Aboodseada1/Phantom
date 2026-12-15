@@ -44,6 +44,7 @@
    - Provides native `read_page` text extraction (`extract_active_page_text`, up to 3,500 chars) without touching the clipboard.
 2. **Layer 2 — Windows 11 Native OCR (`WinRT`, ~50–65 ms offline)**:
    - Uses OS-native `Windows::Media::Ocr::OcrEngine` with explicit `sbmp.Close()` buffer cleanup.
+   - Automatically detects horizontal app menu bars in the top 14% of custom-drawn windows (FL Studio, Photoshop, After Effects, Blender, etc.) and splits them into individual clickable `MenuItem` word boxes (`FILE`, `EDIT`, `ADD`, `VIEW`, ...) instead of one merged bar.
 3. **Layer 3 — Microsoft OmniParser v2.0 ONNX (`ort`, ~130 ms offline)**:
    - Runs YOLOv8 ONNX (`models/omniparser_v2_icon_detect.onnx`) **in parallel** with WinRT OCR via `std::thread::scope`.
    - Fuses OCR text onto OmniParser button boxes (`[Vision]`), preserves unnamed icon buttons (`[Icon]`), keeps non-numeric unmatched OCR text (`[OCR]`), and deduplicates against UIA via IoU & center-containment.
