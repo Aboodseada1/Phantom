@@ -4,6 +4,14 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v1.0.1] - OpenAI GPT-5 / o-Series Compatibility & Multi-Provider Vision Detection
+- **GPT-5 & o-Series Parameter Support (`src-tauri/src/brain.rs`)**:
+  - Added `build_chat_payload()` to automatically send `max_completion_tokens` (1600) for `gpt-5*` (`gpt-5.4-mini`, `gpt-5.4`, `gpt-5.4-nano`, `gpt-5.2`, `gpt-5.1`, `gpt-5`) and `o1*`/`o3*`/`o4*` models while preserving `max_tokens` (950) for classic OpenAI-compatible endpoints (`gpt-4.1-mini`, Qwen, Groq, Ollama, vLLM), and omitting `temperature: 0.0` for fixed-temperature o-series reasoning models.
+  - Added self-healing HTTP 400 adaptation inside `LlmClient::chat_with_model()` that automatically swaps `max_tokens` -> `max_completion_tokens` or drops unsupported `temperature` parameters on future models without aborting the run.
+- **Broad Vision Model Detection & Settings Picker Ordering (`src-tauri/src/brain.rs`)**:
+  - Added `is_vision_model_id()` covering OpenAI (`gpt-5*`, `gpt-4.1*`, `gpt-4o*`, `o1*`, `o3*`, `o4-mini*` while excluding audio/realtime/tts/embedding/moderation models), Anthropic (`claude-3*`/`claude-4*`), Google (`gemini-*`), and open vision models, and sorted `VISION` models to the top of the Settings **Fetch Models** dropdown.
+  - Added unit test `test_openai_gpt5_payload_and_vision_detection` (7/7 passing).
+
 ## [v1.0.0] - Official Brand Kit, App Icons & Open-Source Community Launch
 - **Official Brand Kit (`BRAND_KIT.md`, `assets/brand/`)**:
   - Studied `phantom-logo.png` (prismatic 3D infinity ribbon + precision cursor arrow) and sampled its exact 7-color prism palette (`#0C78E4`, `#309CA8`, `#3CC06C`, `#F0A83C`, `#F06C54`, `#5454CC`, `#181818`).

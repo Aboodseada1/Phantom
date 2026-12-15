@@ -135,8 +135,8 @@ Why fight a GUI for 40 steps when native Rust finishes in milliseconds? Phantom 
 
 Download the latest zero-installer portable archive from **[GitHub Releases](https://github.com/Aboodseada1/Phantom/releases/latest)**:
 
-- **`Phantom-v1.0.0-windows-x64-portable.zip`** for standard 64-bit Intel & AMD Windows 11 PCs (`x86_64`)
-- **`Phantom-v1.0.0-windows-arm64-portable.zip`** for Snapdragon X / Windows on ARM64 PCs (`aarch64`)
+- **`Phantom-<version>-windows-x64-portable.zip`** for standard 64-bit Intel & AMD Windows 11 PCs (`x86_64`)
+- **`Phantom-<version>-windows-arm64-portable.zip`** for Snapdragon X / Windows on ARM64 PCs (`aarch64`)
 
 Extract the entire folder anywhere, double-click `phantom.exe`, open **Settings** to enter your API key, and click **Save**. Every config, log, and memory file stays right inside the extracted folder.
 

@@ -335,7 +335,7 @@ impl LlmClient {
             .cloned()
             .unwrap_or_default();
 
-        let models = list
+        let mut models: Vec<ModelInfo> = list
             .into_iter()
             .filter_map(|m| {
                 let id = m.get("id")?.as_str()?.to_string();
@@ -345,10 +345,7 @@ impl LlmClient {
                     .unwrap_or("")
                     .to_string();
                 let context_window = m.get("context_window").and_then(|v| v.as_u64());
-                let lower = id.to_ascii_lowercase();
-                let vision_capable = KNOWN_VISION_MODELS.iter().any(|&km| km == lower)
-                    || lower.contains("vl")
-                    || lower.contains("vision");
+                let vision_capable = is_vision_model_id(&id);
                 Some(ModelInfo {
                     id,
                     owned_by,
@@ -357,6 +354,7 @@ impl LlmClient {
                 })
             })
             .collect();
+        models.sort_by(|a, b| b.vision_capable.cmp(&a.vision_capable).then_with(|| a.id.cmp(&b.id)));
         Ok(models)
     }
 
@@ -385,15 +383,7 @@ impl LlmClient {
             .unwrap_or(&self.config.model)
             .to_string();
 
-        let mut payload = json!({
-            "model": target_model,
-            "messages": messages,
-            "max_tokens": 950,
-            "temperature": 0.0
-        });
-        if json_mode {
-            payload["response_format"] = json!({"type": "json_object"});
-        }
+        let mut payload = build_chat_payload(&target_model, messages.clone(), json_mode);
 
         let expecting_vision = has_image_content(&messages) && self.config.wants_vision();
 
@@ -490,6 +480,28 @@ impl LlmClient {
                         return Box::pin(self.chat_with_model(text_only, json_mode, model_override))
                             .await;
                     }
+                    // Fallback 1b: auto-adapt max_tokens -> max_completion_tokens for newer OpenAI/reasoning models
+                    if code == 400
+                        && lower.contains("max_completion_tokens")
+                        && payload.get("max_tokens").is_some()
+                    {
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.remove("max_tokens");
+                            obj.insert("max_completion_tokens".into(), json!(1600));
+                        }
+                        continue;
+                    }
+                    // Fallback 1c: auto-drop temperature if a reasoning model only allows default temperature=1
+                    if code == 400
+                        && lower.contains("temperature")
+                        && (lower.contains("unsupported") || lower.contains("default"))
+                        && payload.get("temperature").is_some()
+                    {
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.remove("temperature");
+                        }
+                        continue;
+                    }
                     // Fallback 2: model doesn't support response_format=json_object -> retry plain
                     if json_mode
                         && (lower.contains("response_format")
@@ -540,6 +552,82 @@ impl LlmClient {
     pub fn use_vision(&self) -> bool {
         self.vision_supported && self.config.wants_vision()
     }
+}
+
+fn bare_model_name(model_id: &str) -> String {
+    let lower = model_id.trim().to_ascii_lowercase();
+    lower
+        .rsplit_once('/')
+        .map(|(_, tail)| tail.to_string())
+        .unwrap_or(lower)
+}
+
+fn uses_max_completion_tokens(model_id: &str) -> bool {
+    let b = bare_model_name(model_id);
+    b.starts_with("gpt-5")
+        || b.starts_with("o1")
+        || b.starts_with("o3")
+        || b.starts_with("o4")
+}
+
+fn omits_zero_temperature(model_id: &str) -> bool {
+    let b = bare_model_name(model_id);
+    b.starts_with("o1") || b.starts_with("o3") || b.starts_with("o4")
+}
+
+fn is_vision_model_id(model_id: &str) -> bool {
+    let lower = model_id.trim().to_ascii_lowercase();
+    let b = bare_model_name(&lower);
+    // Exclude non-vision audio, speech, embedding, moderation, and text-only utility models
+    if b.contains("audio")
+        || b.contains("realtime")
+        || b.contains("transcribe")
+        || b.contains("tts")
+        || b.contains("whisper")
+        || b.contains("embedding")
+        || b.contains("moderation")
+        || b.contains("dall-e")
+        || b.contains("sora")
+        || b.contains("gpt-oss")
+    {
+        return false;
+    }
+    KNOWN_VISION_MODELS.iter().any(|&km| km == lower)
+        || b.starts_with("gpt-5")
+        || b.starts_with("gpt-4.1")
+        || b.starts_with("gpt-4o")
+        || b.starts_with("o1")
+        || b.starts_with("o3")
+        || b.starts_with("o4-mini")
+        || b.starts_with("claude-3")
+        || b.starts_with("claude-4")
+        || b.starts_with("claude-sonnet")
+        || b.starts_with("claude-opus")
+        || b.starts_with("claude-haiku")
+        || b.starts_with("gemini-")
+        || lower.contains("vl")
+        || lower.contains("vision")
+        || lower.contains("pixtral")
+        || lower.contains("llava")
+}
+
+fn build_chat_payload(target_model: &str, messages: Vec<Value>, json_mode: bool) -> Value {
+    let mut payload = json!({
+        "model": target_model,
+        "messages": messages,
+    });
+    if uses_max_completion_tokens(target_model) {
+        payload["max_completion_tokens"] = json!(1600);
+    } else {
+        payload["max_tokens"] = json!(950);
+    }
+    if !omits_zero_temperature(target_model) {
+        payload["temperature"] = json!(0.0);
+    }
+    if json_mode {
+        payload["response_format"] = json!({"type": "json_object"});
+    }
+    payload
 }
 
 fn is_known_text_only_model(model_id: &str) -> bool {
@@ -2715,5 +2803,32 @@ mod tests {
         assert_eq!(parsed["action"].as_str(), Some("run_command"));
         assert_eq!(parsed["command"].as_str(), Some("dir"));
         assert_eq!(parsed["observe"].as_str(), Some("saw explorer"));
+    }
+
+    #[test]
+    fn test_openai_gpt5_payload_and_vision_detection() {
+        // GPT-5.4-mini uses max_completion_tokens and supports temperature + json_object + vision
+        let p5 = build_chat_payload("gpt-5.4-mini", vec![json!({"role":"user","content":"hi"})], true);
+        assert!(p5.get("max_completion_tokens").is_some());
+        assert!(p5.get("max_tokens").is_none());
+        assert_eq!(p5["temperature"], json!(0.0));
+        assert_eq!(p5["response_format"]["type"], json!("json_object"));
+        assert!(is_vision_model_id("gpt-5.4-mini"));
+        assert!(is_vision_model_id("openai/gpt-5.4"));
+        assert!(is_vision_model_id("gpt-4.1-mini"));
+        assert!(is_vision_model_id("claude-sonnet-4-5"));
+        assert!(is_vision_model_id("gemini-2.5-flash"));
+        assert!(!is_vision_model_id("gpt-4o-realtime-preview"));
+        assert!(!is_vision_model_id("openai/gpt-oss-120b"));
+
+        // Classic OpenAI-compatible models keep max_tokens
+        let p4 = build_chat_payload("gpt-4.1-mini", vec![json!({"role":"user","content":"hi"})], true);
+        assert_eq!(p4["max_tokens"], json!(950));
+        assert!(p4.get("max_completion_tokens").is_none());
+
+        // o-series reasoning models use max_completion_tokens and omit temperature=0
+        let po = build_chat_payload("o4-mini", vec![json!({"role":"user","content":"hi"})], true);
+        assert!(po.get("max_completion_tokens").is_some());
+        assert!(po.get("temperature").is_none());
     }
 }
