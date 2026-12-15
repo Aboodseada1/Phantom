@@ -11,9 +11,10 @@
 </h3>
 
 <p align="center">
+  <a href="https://github.com/Aboodseada1/Phantom/releases/latest"><img src="https://img.shields.io/github/v/release/Aboodseada1/Phantom?style=for-the-badge&color=5454CC&label=Download" alt="Latest Release" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-Native%20Engine-0C78E4?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" /></a>
   <a href="https://v2.tauri.app/"><img src="https://img.shields.io/badge/Tauri-2.0-309CA8?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri 2" /></a>
-  <a href="#roadmap"><img src="https://img.shields.io/badge/Windows%2011-Native-3CC06C?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 11" /></a>
+  <a href="#roadmap"><img src="https://img.shields.io/badge/Windows%2011-x64%20%26%20ARM64-3CC06C?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 11 x64 and ARM64" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-F0A83C?style=for-the-badge" alt="MIT License" /></a>
   <a href="CONTRIBUTING.md"><img src="https://img.shields.io/badge/PRs-Welcome-F06C54?style=for-the-badge" alt="PRs Welcome" /></a>
 </p>
@@ -130,12 +131,18 @@ Why fight a GUI for 40 steps when native Rust finishes in milliseconds? Phantom 
 
 ## Quick Start
 
-### Prerequisites
-- **Windows 11** (`x86_64` or `aarch64`)
-- **Rust** stable toolchain (`rustup`) & **Node.js 20+**
-- Any **OpenAI-compatible Vision LLM API key**
+### Option 1: Portable Zip (No Build Required)
 
-### Build & Run
+Download the latest zero-installer portable archive from **[GitHub Releases](https://github.com/Aboodseada1/Phantom/releases/latest)**:
+
+- **`Phantom-v1.0.0-windows-x64-portable.zip`** for standard 64-bit Intel & AMD Windows 11 PCs (`x86_64`)
+- **`Phantom-v1.0.0-windows-arm64-portable.zip`** for Snapdragon X / Windows on ARM64 PCs (`aarch64`)
+
+Extract the entire folder anywhere, double-click `phantom.exe`, open **Settings** to enter your API key, and click **Save**. Every config, log, and memory file stays right inside the extracted folder.
+
+### Option 2: Build From Source
+
+**Prerequisites:** Windows 11 (`x86_64` or `aarch64`), Rust stable (`rustup`), Node.js 20+, and any OpenAI-compatible Vision LLM API key.
 
 ```powershell
 # 1. Clone and configure your Vision LLM endpoint
@@ -149,14 +156,14 @@ npm run tauri dev
 ```
 
 <details>
-<summary><b>Build standalone release binary (phantom.exe) & run Rust tests</b></summary>
+<summary><b>Build standalone release binary, portable zip & run Rust tests</b></summary>
 
 ```powershell
 # Compile standalone executable (embeds React frontend inside phantom.exe)
 npx tauri build --no-bundle
 
-# Launch standalone release app
-.\src-tauri\target\release\phantom.exe
+# Package verified portable zip (with PE arch check + matching MSVC CRT DLLs)
+.\scripts\package-portable.ps1 -Arch x64 -Version v1.0.0 -BinaryPath .\src-tauri\target\release\phantom.exe
 
 # Run full Rust unit & integration test suite
 Set-Location src-tauri

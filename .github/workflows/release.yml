@@ -1,0 +1,184 @@
+name: Release Windows Portable (x64 & ARM64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows ${{ matrix.arch }} (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - arch: arm64
+            target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version tag
+        id: version
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag.StartsWith("v")) {
+            $tag = "v$tag"
+          }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Building Phantom release tag: $tag ($env:PROCESSOR_ARCHITECTURE)"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run native Rust test suite
+        shell: pwsh
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }} -- --nocapture
+
+      - name: Build standalone Tauri release binary
+        shell: pwsh
+        run: |
+          npx tauri build --no-bundle --target ${{ matrix.target }}
+
+      - name: Package & verify portable zip
+        shell: pwsh
+        run: |
+          $bin = "src-tauri/target/${{ matrix.target }}/release/phantom.exe"
+          .\scripts\package-portable.ps1 `
+            -Arch ${{ matrix.arch }} `
+            -Version ${{ steps.version.outputs.tag }} `
+            -BinaryPath $bin `
+            -OutDir dist-release
+
+      - name: Smoke-test extracted portable archive
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          $zip = "dist-release/Phantom-$tag-windows-${{ matrix.arch }}-portable.zip"
+          $tmp = Join-Path $env:RUNNER_TEMP "smoke_${{ matrix.arch }}"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          Expand-Archive -Path $zip -DestinationPath $tmp -Force
+          $root = Join-Path $tmp "Phantom-$tag-windows-${{ matrix.arch }}"
+          foreach ($req in @("phantom.exe", "msvcp140.dll", "rules.md", "playbook.md", ".env.example", "LICENSE", "PORTABLE_README.txt", "models\README.txt")) {
+            $p = Join-Path $root $req
+            if (-not (Test-Path $p)) { throw "Missing required portable file: $req" }
+          }
+          if (Test-Path (Join-Path $root "DirectML.dll")) {
+            throw "Unexpected DirectML.dll inside portable zip!"
+          }
+          Write-Host "Portable archive verified cleanly for Windows ${{ matrix.arch }}."
+
+      - name: Upload portable zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: phantom-windows-${{ matrix.arch }}
+          path: dist-release/Phantom-*-windows-${{ matrix.arch }}-portable.zip
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-windows
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release version tag
+        id: version
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *) TAG="v$TAG" ;;
+          esac
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows x64 and ARM64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum Phantom-*.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Phantom Portable Releases (Windows 11)
+
+          Standalone, zero-installer portable builds compiled natively in Rust + Tauri 2 for both **Windows x64 (AMD64 / Intel & AMD)** and **Windows ARM64 (Snapdragon / Copilot+ PCs)**.
+
+          ### Downloads
+          - **`Phantom-${TAG}-windows-x64-portable.zip`**: For standard 64-bit Intel and AMD Windows 11 PCs (`x86_64-pc-windows-msvc`).
+          - **`Phantom-${TAG}-windows-arm64-portable.zip`**: Native ARM64 build for Snapdragon X / Windows on ARM PCs (`aarch64-pc-windows-msvc`).
+          - **`SHA256SUMS.txt`**: SHA-256 verification checksums for both archives.
+
+          ### Quick Start
+          1. Download the portable zip matching your CPU architecture and **extract the entire folder** anywhere on your PC.
+          2. Double-click `phantom.exe` (all config, `device.json`, logs, memory, and rules stay inside the extracted folder).
+          3. Open **Settings** (gear icon) and configure any OpenAI-compatible Vision LLM API key & model, then click **Save**.
+          4. Type any goal and hit **Run Goal** (press `Esc` at any time to abort immediately).
+
+          ### Included in Every Portable Zip
+          - Standalone `phantom.exe` (embedded React UI + static ONNX Runtime + Win32 UIA + WinRT OCR)
+          - Matching-architecture app-local MSVC CRT DLLs (no extra Visual C++ Redistributable required)
+          - Starter `rules.md`, `playbook.md`, `.env.example`, `LICENSE`, `PORTABLE_README.txt`, and `models/README.txt`
+          EOF
+          sed -i "s/\${TAG}/${TAG}/g" release-notes.md
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --title "Phantom $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Phantom $TAG" \
+              --notes-file release-notes.md
+          fi

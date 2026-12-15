@@ -68,8 +68,9 @@ impl DeviceProfile {
         let path = Self::cache_path();
         if let Ok(txt) = fs::read_to_string(&path) {
             if let Ok(loaded) = serde_json::from_str::<DeviceProfile>(&txt) {
-                // Validate basic fields and ensure OS matches current binary.
+                // Validate basic fields and ensure OS + architecture match current binary.
                 if loaded.os == std::env::consts::OS
+                    && loaded.arch == std::env::consts::ARCH
                     && loaded.primary_width > 0
                     && loaded.primary_refresh_hz >= 30
                 {
@@ -213,9 +214,14 @@ fn probe_device() -> DeviceProfile {
             if gpu_name.is_empty() && !adapter_str.is_empty() {
                 gpu_name = adapter_str.clone();
             }
-            // Prefer discrete NVIDIA/AMD GPU string if present across adapters
+            // Prefer discrete NVIDIA/AMD/Intel Arc/Qualcomm Adreno GPU string if present across adapters
             let lower_ad = adapter_str.to_ascii_lowercase();
-            if lower_ad.contains("nvidia") || lower_ad.contains("radeon") || lower_ad.contains("rtx") {
+            if lower_ad.contains("nvidia")
+                || lower_ad.contains("radeon")
+                || lower_ad.contains("rtx")
+                || lower_ad.contains("adreno")
+                || lower_ad.contains("intel(r) arc")
+            {
                 gpu_name = adapter_str;
             }
 

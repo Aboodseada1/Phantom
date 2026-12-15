@@ -4,6 +4,7 @@
 # Frontend / Build
 node_modules/
 dist/
+dist-release/
 
 # Rust / Tauri
 src-tauri/target/
