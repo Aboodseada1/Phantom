@@ -1,0 +1,522 @@
+//! Phantom — Native Rust + Tauri 2 Windows 11 GUI automation agent.
+
+pub mod brain;
+pub mod capture;
+pub mod eyes;
+pub mod hands;
+pub mod memory;
+pub mod vision;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongW, SetWindowDisplayAffinity, SetWindowLongW, SetWindowPos, ShowWindow,
+    GWL_EXSTYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_SHOWWINDOW, SW_HIDE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, WDA_EXCLUDEFROMCAPTURE,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+};
+
+use crate::brain::{HudState, LlmClient, ModelInfo, PhantomConfig, StepEvent};
+use crate::eyes::ObservationSummary;
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Resolve project root (supports both `cargo tauri dev` from `src-tauri/` and standalone exe).
+pub fn project_root() -> PathBuf {
+    if let Ok(cwd) = std::env::current_dir() {
+        if cwd.join(".env").is_file() || cwd.join("models").is_dir() {
+            return cwd;
+        }
+        if let Some(parent) = cwd.parent() {
+            if parent.join(".env").is_file() || parent.join("models").is_dir() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1) {
+            if ancestor.join(".env").is_file() || ancestor.join("models").is_dir() {
+                return ancestor.to_path_buf();
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+// ---------------------------------------------------------------------------
+// Click-through, Non-Focus-Stealing, Capture-Excluded HUD Overlay Helpers
+// ---------------------------------------------------------------------------
+fn configure_hud_win32(hud: &WebviewWindow) {
+    // Critical for Tauri 2 + WebView2: propagate click-through to WebView2 child HWNDs too!
+    let _ = hud.set_ignore_cursor_events(true);
+    let Ok(raw_hwnd) = hud.hwnd() else { return };
+    let hwnd = HWND(raw_hwnd.0);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let new_style = style
+            | WS_EX_LAYERED.0
+            | WS_EX_TRANSPARENT.0
+            | WS_EX_TOOLWINDOW.0
+            | WS_EX_NOACTIVATE.0
+            | WS_EX_TOPMOST.0;
+        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, new_style as i32);
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct CursorPayload {
+    x: i32,
+    y: i32,
+    screen_w: i32,
+    screen_h: i32,
+}
+
+fn show_hud(app: &AppHandle, state: &HudState) {
+    if let Some(hud) = app.get_webview_window("hud") {
+        let (screen_w, screen_h) = hands::screen_size();
+        let _ = hud.set_position(PhysicalPosition::new(0, 0));
+        let _ = hud.set_size(PhysicalSize::new(screen_w.max(1) as u32, screen_h.max(1) as u32));
+        configure_hud_win32(&hud);
+
+        let (cx, cy) = hands::get_position();
+        let _ = hud.emit(
+            "phantom://cursor",
+            CursorPayload {
+                x: cx,
+                y: cy,
+                screen_w,
+                screen_h,
+            },
+        );
+        let _ = hud.emit("phantom://hud", state);
+        if let Ok(raw_hwnd) = hud.hwnd() {
+            let hwnd = HWND(raw_hwnd.0);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                );
+            }
+        }
+    }
+}
+
+fn spawn_cursor_spotlight_tracker(app: AppHandle) {
+    let hz = hands::display_refresh_hz().clamp(60, 240);
+    let frame_ms = (1000 / hz).max(4) as u64;
+    tauri::async_runtime::spawn(async move {
+        let mut last = (-9999, -9999);
+        let (sw, sh) = hands::screen_size();
+        while RUNNING.load(Ordering::SeqCst) {
+            let (cx, cy) = hands::get_position();
+            if (cx, cy) != last {
+                last = (cx, cy);
+                if let Some(hud) = app.get_webview_window("hud") {
+                    let _ = hud.emit(
+                        "phantom://cursor",
+                        CursorPayload {
+                            x: cx,
+                            y: cy,
+                            screen_w: sw,
+                            screen_h: sh,
+                        },
+                    );
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(frame_ms)).await;
+        }
+    });
+}
+
+fn hide_hud(app: &AppHandle) {
+    if let Some(hud) = app.get_webview_window("hud") {
+        if let Ok(raw_hwnd) = hud.hwnd() {
+            unsafe {
+                let _ = ShowWindow(HWND(raw_hwnd.0), SW_HIDE);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tauri Commands
+// ---------------------------------------------------------------------------
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemStatus {
+    pub screen_width: i32,
+    pub screen_height: i32,
+    pub refresh_hz: u32,
+    pub cpu_cores: usize,
+    pub is_admin: bool,
+    pub has_omniparser: bool,
+    pub is_running: bool,
+    pub last_click_preview: Option<String>,
+}
+
+#[tauri::command]
+fn get_system_status() -> SystemStatus {
+    let (w, h) = hands::screen_size();
+    let refresh_hz = hands::display_refresh_hz();
+    let cpu_cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let last_click_path = project_root().join("debug").join("last_click.png");
+    let last_click_preview = if last_click_path.is_file() {
+        image::open(&last_click_path)
+            .ok()
+            .and_then(|img| capture::encode_jpeg_data_url(&img.to_rgb8(), 1280, 78).ok())
+    } else {
+        None
+    };
+
+    SystemStatus {
+        screen_width: w,
+        screen_height: h,
+        refresh_hz,
+        cpu_cores,
+        is_admin: eyes::is_current_process_admin(),
+        has_omniparser: vision::has_omniparser_model(),
+        is_running: RUNNING.load(Ordering::SeqCst),
+        last_click_preview,
+    }
+}
+
+#[tauri::command]
+fn get_config() -> PhantomConfig {
+    PhantomConfig::load()
+}
+
+#[tauri::command]
+fn save_config(config: PhantomConfig) -> Result<(), String> {
+    config.save()
+}
+
+#[tauri::command]
+fn get_rules() -> String {
+    brain::load_user_rules()
+}
+
+#[tauri::command]
+fn restart_as_admin(app: AppHandle) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("Failed getting exe path: {e}"))?;
+    let exe_w: Vec<u16> = exe
+        .as_os_str()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let verb_w: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let cwd_w: Vec<u16> = project_root()
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let res = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb_w.as_ptr()),
+            PCWSTR(exe_w.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR(cwd_w.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (res.0 as isize) <= 32 {
+        return Err("UAC elevation was cancelled or failed.".into());
+    }
+    app.exit(0);
+    Ok(())
+}
+
+#[tauri::command]
+fn save_rules(content: String) -> Result<(), String> {
+    brain::save_user_rules(&content)
+}
+
+#[tauri::command]
+async fn fetch_models(config: Option<PhantomConfig>) -> Result<Vec<ModelInfo>, String> {
+    let cfg = config.unwrap_or_else(PhantomConfig::load);
+    let client = LlmClient::new(cfg)?;
+    client.list_models().await
+}
+
+#[tauri::command]
+async fn observe_once(
+    app: AppHandle,
+    delay_ms: u64,
+    detect_mode: String,
+    hide_self: bool,
+) -> Result<ObservationSummary, String> {
+    let main_win = app.get_webview_window("main");
+    if hide_self {
+        if let Some(w) = &main_win {
+            let _ = w.minimize();
+        }
+    }
+    if delay_ms > 0 {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+    }
+
+    let obs = tokio::task::spawn_blocking(move || eyes::observe(&detect_mode, true))
+        .await
+        .map_err(|e| format!("Observe thread failed: {e}"))??;
+
+    if hide_self {
+        if let Some(w) = &main_win {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    }
+
+    Ok(obs.summary)
+}
+
+#[tauri::command]
+async fn start_goal(
+    app: AppHandle,
+    goal: String,
+    dry_run: bool,
+    config: PhantomConfig,
+) -> Result<(), String> {
+    let goal = goal.trim().to_string();
+    if goal.is_empty() {
+        return Err("Please enter a goal for Phantom.".into());
+    }
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Phantom is already running a goal. Press Esc or Stop first.".into());
+    }
+
+    let _ = config.save();
+    let app_clone = app.clone();
+    let should_minimize = config.auto_minimize && !dry_run;
+    let show_overlay = config.show_overlay;
+
+    if should_minimize {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.minimize();
+        }
+    }
+
+    if show_overlay && !dry_run {
+        spawn_cursor_spotlight_tracker(app.clone());
+    }
+
+    tauri::async_runtime::spawn(async move {
+        struct RunningGuard;
+        impl Drop for RunningGuard {
+            fn drop(&mut self) {
+                RUNNING.store(false, Ordering::SeqCst);
+            }
+        }
+        let guard = RunningGuard;
+
+        let app_ev = app_clone.clone();
+        let app_hud = app_clone.clone();
+
+        let res = brain::run_agent_loop(
+            goal.clone(),
+            config,
+            dry_run,
+            move |ev: StepEvent| {
+                // Mark not-running BEFORE emitting terminal events so UI status refresh never races.
+                if matches!(ev.kind.as_str(), "finished" | "aborted") {
+                    RUNNING.store(false, Ordering::SeqCst);
+                }
+                let _ = app_ev.emit("phantom://event", &ev);
+            },
+            move |hud_state: HudState| {
+                if show_overlay {
+                    show_hud(&app_hud, &hud_state);
+                }
+            },
+        )
+        .await;
+
+        // Release running state immediately before HUD linger delay.
+        drop(guard);
+
+        if let Err(err_msg) = res {
+            if show_overlay {
+                show_hud(
+                    &app_clone,
+                    &HudState {
+                        visible: true,
+                        goal,
+                        step: 0,
+                        max_steps: 1,
+                        status: format!("Error: {err_msg}"),
+                        state: "failed".into(),
+                    },
+                );
+            }
+            let _ = app_clone.emit(
+                "phantom://event",
+                &StepEvent {
+                    kind: "error".into(),
+                    max_steps: 1,
+                    message: err_msg,
+                    success: Some(false),
+                    ..Default::default()
+                },
+            );
+        }
+
+        if should_minimize {
+            if let Some(w) = app_clone.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }
+
+        if show_overlay {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if !RUNNING.load(Ordering::SeqCst) {
+                hide_hud(&app_clone);
+            }
+        }
+    });
+
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_goal(app: AppHandle) {
+    hands::trigger_abort();
+    if !RUNNING.load(Ordering::SeqCst) {
+        hide_hud(&app);
+        let _ = app.emit(
+            "phantom://event",
+            &StepEvent {
+                kind: "aborted".into(),
+                message: "Stopped.".into(),
+                success: Some(false),
+                ..Default::default()
+            },
+        );
+    }
+}
+
+#[tauri::command]
+async fn test_hands_notepad(app: AppHandle, debug_clicks: bool) -> Result<String, String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Phantom is already busy.".into());
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.minimize();
+    }
+
+    let app_clone = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        hands::reset_abort();
+        hands::set_debug_mode(debug_clicks);
+        hands::sleep_abortable(Duration::from_millis(700))?;
+        hands::press_key("win+r")?;
+        hands::sleep_abortable(Duration::from_millis(650))?;
+        hands::type_text("notepad", 30)?;
+        hands::press_key("enter")?;
+        hands::sleep_abortable(Duration::from_millis(1200))?;
+        let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        let r = eyes::get_window_rect(hwnd);
+        if r[2] > r[0] && r[3] > r[1] {
+            hands::click(Some((r[0] + r[2]) / 2), Some((r[1] + r[3]) / 2), None)?;
+            hands::sleep_abortable(Duration::from_millis(150))?;
+        }
+        hands::type_text("hello from Rust Phantom!", 35)?;
+        Ok::<String, hands::HandsError>("Opened Notepad and typed 'hello from Rust Phantom!'".into())
+    })
+    .await
+    .map_err(|e| format!("Join error: {e}"))?;
+
+    RUNNING.store(false, Ordering::SeqCst);
+    if let Some(w) = app_clone.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+
+    result.map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    hands::enable_dpi_awareness();
+    hands::start_kill_switch();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            if let Some(hud) = app.get_webview_window("hud") {
+                configure_hud_win32(&hud);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_system_status,
+            get_config,
+            save_config,
+            get_rules,
+            save_rules,
+            restart_as_admin,
+            fetch_models,
+            observe_once,
+            start_goal,
+            stop_goal,
+            test_hands_notepad,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Phantom");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verify_rust_phantom_core() {
+        hands::enable_dpi_awareness();
+        let (w, h) = hands::screen_size();
+        println!("Rust DPI screen size: {w}x{h}");
+        assert!(w >= 800 && h >= 600);
+
+        // Adaptive glide speed bounds
+        assert!((hands::adaptive_duration(0, 0, 100, 0) - 0.18).abs() < 1e-6);
+        assert!((hands::adaptive_duration(0, 0, 2560, 1440) - 0.42).abs() < 1e-6);
+
+        // Global kill switch
+        hands::trigger_abort();
+        assert!(hands::check_abort().is_err());
+        hands::reset_abort();
+        assert!(hands::check_abort().is_ok());
+
+        // .env config
+        let cfg = PhantomConfig::load();
+        assert!(!cfg.api_base.is_empty());
+        assert!(!cfg.model.is_empty());
+
+        // Live 3-layer Rust observation (UIA + Taskbar + WinRT OCR + OmniParser v2 ONNX)
+        let obs = eyes::observe("always", true).expect("eyes::observe failed");
+        println!(
+            "Rust 3-Layer Observe: window={:?} | elements={} | used_vision={} | elevated={} | {}ms",
+            obs.summary.window_title,
+            obs.summary.elements.len(),
+            obs.summary.used_vision,
+            obs.summary.is_elevated,
+            obs.summary.elapsed_ms
+        );
+        assert!(obs.summary.elements.len() > 0);
+        assert!(std::path::Path::new(&obs.summary.image_path).is_file());
+    }
+}

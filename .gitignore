@@ -1,0 +1,16 @@
+# Secrets
+.env
+
+# Frontend / Build
+node_modules/
+dist/
+
+# Rust / Tauri
+src-tauri/target/
+
+# Runtime debug captures, run logs, task memory & local ONNX models
+debug/
+logs/
+memory/
+models/
+legacy-py/__pycache__/
