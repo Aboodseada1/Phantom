@@ -150,6 +150,8 @@ fn hide_hud(app: &AppHandle) {
                 let _ = ShowWindow(HWND(raw_hwnd.0), SW_HIDE);
             }
         }
+        // Shrink hidden WebView2 window to 1x1 so it releases the 2560x1440 GPU compositor buffer while idle.
+        let _ = hud.set_size(PhysicalSize::new(1, 1));
     }
 }
 
@@ -505,8 +507,23 @@ pub fn run() {
         .setup(|app| {
             if let Some(hud) = app.get_webview_window("hud") {
                 configure_hud_win32(&hud);
+                let _ = hud.set_size(PhysicalSize::new(1, 1));
             }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Exit the entire process cleanly when the main window closes so the hidden HUD
+            // window never leaves a zombie phantom.exe running in the background.
+            if window.label() == "main" {
+                if matches!(
+                    event,
+                    tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
+                ) {
+                    hands::trigger_abort();
+                    hide_hud(window.app_handle());
+                    window.app_handle().exit(0);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             get_system_status,

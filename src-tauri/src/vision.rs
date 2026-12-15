@@ -163,9 +163,13 @@ fn run_winrt_ocr(crop: &RgbImage) -> Vec<(String, [i32; 4])> {
     let _ = BitmapAlphaMode::Premultiplied;
 
     let Ok(op) = engine.RecognizeAsync(&sbmp) else {
+        let _ = sbmp.Close();
         return Vec::new();
     };
-    let Ok(result) = op.get() else {
+    let result = op.get();
+    // Explicitly release native WinRT SoftwareBitmap buffer immediately.
+    let _ = sbmp.Close();
+    let Ok(result) = result else {
         return Vec::new();
     };
     let Ok(lines) = result.Lines() else {

@@ -629,6 +629,11 @@ impl RunLogger {
 
     fn save_step_screenshot(&self, step: usize, obs: &Observation) -> Option<String> {
         let p = self.run_img_dir.join(format!("step_{step:02}.png"));
+        // Keep a rolling window of the latest 30 step PNGs so multi-hour runs never fill disk.
+        if step > 30 {
+            let old = self.run_img_dir.join(format!("step_{:02}.png", step - 30));
+            let _ = fs::remove_file(old);
+        }
         if obs.annotated_image.save(&p).is_ok() {
             Some(p.to_string_lossy().to_string())
         } else {
@@ -640,7 +645,16 @@ impl RunLogger {
         if let Some(t) = entry.tokens_used {
             self.data.total_tokens = self.data.total_tokens.saturating_add(t);
         }
+        // Compact older step element lists to keep RAM and JSON flush tiny during multi-hour runs.
+        if self.data.steps.len() >= 10 {
+            let old_idx = self.data.steps.len() - 10;
+            self.data.steps[old_idx].elements_sample.clear();
+        }
         self.data.steps.push(entry);
+        if self.data.steps.len() > 250 {
+            let drop_n = self.data.steps.len() - 250;
+            self.data.steps.drain(0..drop_n);
+        }
         self.flush();
     }
 

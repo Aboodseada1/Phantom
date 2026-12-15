@@ -169,7 +169,6 @@ export default function App() {
 
     const unlistenPromise = listen<StepEvent>("phantom://event", (ev) => {
       const data = ev.payload;
-      setEvents((prev) => [...prev, data]);
       if (data.observation) {
         setObservation(data.observation);
       }
@@ -179,6 +178,12 @@ export default function App() {
       if (typeof data.run_total_tokens === "number") {
         setRunTokens(data.run_total_tokens);
       }
+      // Strip heavy base64 preview image from feed history & cap at 150 entries to prevent RAM growth on multi-hour runs.
+      const lightEvent: StepEvent = { ...data, observation: null, memory: null };
+      setEvents((prev) => {
+        const next = [...prev, lightEvent];
+        return next.length > 150 ? next.slice(next.length - 150) : next;
+      });
       if (data.kind === "started") {
         setRunning(true);
         setRunTokens(0);
