@@ -14,13 +14,14 @@ use crate::eyes::{self, Observation, ObservationSummary};
 use crate::hands::{self, HandsError};
 use crate::memory::TaskMemory;
 use crate::playbook::Playbook;
+use crate::tools::{self, DocOptions};
 
 pub const DEFAULT_API_BASE: &str = "https://aaseada.com/api/v1";
 pub const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
 
 const KNOWN_VISION_MODELS: &[&str] = &["qwen/qwen3.8-27b", "qwen3.8-27b", "qwen2.5-vl-72b"];
 
-const SYSTEM_PROMPT: &str = r#"You are Phantom, a Windows 11 desktop automation agent.
+const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent.
 You control the user's real mouse and keyboard step-by-step to complete their goal.
 
 Respond with ONE valid JSON object (no markdown, no extra text) choosing the single best next action:
@@ -35,17 +36,27 @@ Actions:
 6. {"thought": "...", "action": "hover", "id": 14}  (or "x", "y" — reveals hover menus/tooltips)
 7. {"thought": "...", "action": "drag", "from_id": 10, "to_id": 25, "button": "left", "modifiers": []}
    (Also supports "from_x"/"from_y" and "to_x"/"to_y" — for sliders, scrollbars, drag-and-drop, selecting text, canvas drawing, knobs.)
-8. {"thought": "...", "action": "type_text", "text": "hello", "id": 37, "press_enter": true}
-   ("id" optional: clicks target, selects existing text in Edit/Address bars, types/pastes text, optionally presses Enter — all in ONE step!)
+8. {"thought": "...", "action": "type_text", "text": "hello", "id": 37, "press_enter": true, "clear": false}
+   ("id" optional: clicks target, types/pastes text, optionally presses Enter; set "clear": true to select-all first; single-line Address/Search bars auto-clear, multi-line editors like Word/Notepad NEVER auto-clear!)
 9. {"thought": "...", "action": "press_key", "combo": "ctrl+t", "repeat": 1}
    ("repeat" optional, e.g. repeat 3 for pagedown/backspace.)
 10. {"thought": "...", "action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
     (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"x"/"y" optional.)
 11. {"thought": "...", "action": "read_page"}
     (Extracts all readable text from the current webpage/document into your next prompt so you can gather full facts and save them into memory!)
-12. {"thought": "...", "action": "wait", "seconds": 3.0}
-13. {"thought": "...", "action": "done", "summary": "Short summary of what was completed."}
-14. {"thought": "...", "action": "fail", "reason": "Why the task cannot be completed."}
+12. {"thought": "...", "action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
+    (Native file tool! Writes or appends UTF-8 text to `.md`, `.txt`, `.html`, `.csv`, `.json`, etc. Relative paths save cleanly to `Desktop\PhantomOutput\`; returns exact word count & estimated pages.)
+13. {"thought": "...", "action": "read_file", "path": "book_draft.md", "max_chars": 4000}
+    (Reads a local file's contents into your next prompt so you can review drafts or inspect data.)
+14. {"thought": "...", "action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+    (Native Microsoft Word `.docx` generator! Builds a cleanly styled Word document with cover page, Heading 1-4, bold/italic, bullets, numbered lists, callout blockquotes, code blocks, styled tables, and chapter page breaks. Use `source_md` to compile a multi-chapter `.md` file OR pass `markdown` inline; set `open_after: true` to open it in Word automatically!)
+15. {"thought": "...", "action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+    (Native styled `.pdf` generator! Renders Markdown or `source_md` into a publication-grade PDF with cover page, margins, headings, tables, and page breaks.)
+16. {"thought": "...", "action": "open_file", "path": "AI_Book.docx"}
+    (Opens any local file in its default Windows application.)
+17. {"thought": "...", "action": "wait", "seconds": 3.0}
+18. {"thought": "...", "action": "done", "summary": "Short summary of what was completed."}
+19. {"thought": "...", "action": "fail", "reason": "Why the task cannot be completed."}
 
 Long-Task Memory (OPTIONAL field on ANY action JSON):
 You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (to lay out your plan), whenever you gather research facts from a webpage, or whenever you finish a milestone, attach a `"memory"` object to your action JSON:
@@ -68,6 +79,11 @@ Core Guidelines:
 - Strict Goal & Download Verification:
   - Clicking a button NEVER by itself means the task is finished — verify the real outcome on a subsequent observation!
   - For downloads: after clicking the final download button, wait 2-3s for a Save As / Download Manager dialog (like IDM) or browser download popup to appear. If a Save / Start Download dialog appears, click Save / Start Download first! Do NOT return `"done"` until the download dialog has appeared/started OR a new active/completed file is verified in `Downloads folder`!
+- Document & Book Creation (PREFER NATIVE TOOLS!):
+  - Whenever the goal asks to create a Word document (`.docx`), PDF (`.pdf`), Markdown (`.md`), report, essay, or multi-page book (e.g. 25–150 pages): DO NOT manually click around Microsoft Word typing/pasting page by page!
+  - Instead: (1) Do all web research in Chrome first using `read_page` and Task Memory; (2) Write your manuscript cleanly section-by-section / chapter-by-chapter to a `.md` file using `write_file` (`append: false` for Chapter 1, then `append: true` for each following chapter, checking the returned word count & estimated pages until you hit the target length); (3) Compile it into a styled `.docx` or `.pdf` with `create_docx` or `create_pdf` (`source_md: "<your.md>"`, `open_after: true`) so it opens finished in Microsoft Word / PDF viewer!
+- Browser Tabs — Stay in YOUR Tab:
+  - Always open a fresh tab (`ctrl+t`) when using an already-open browser. NEVER click into or hijack any of the user's pre-existing tabs — even if you spot a tab with the same website already open! Once you type a URL in your new tab and press Enter, wait in YOUR tab for it to load.
 - Typing & Forms:
   - Prefer ONE atomic `type_text` with `"id"` and `"press_enter": true` instead of separate click + type + enter steps.
   - NEVER click the same Edit / Address bar twice in a row.
@@ -76,7 +92,7 @@ Core Guidelines:
   2. Next check `[Taskbar]` buttons and click the app's taskbar button directly.
   3. Only fall back to Start menu or `win+r` if NOT open and NOT on the taskbar.
 - Elevated Apps: if warned the active window is ELEVATED (Admin) while Phantom is NOT Admin, return `"fail"` explaining the user should click 'Run as Admin' in Phantom's title bar.
-- NEVER repeat the same action when the screen didn't change; try another control, `wait`, `scroll`, or shortcut."#;
+- NEVER repeat the same action when the screen didn't change; try another control, `wait`, `scroll`, or shortcut."##;
 
 pub fn rules_path() -> PathBuf {
     crate::project_root().join("rules.md")
@@ -1046,6 +1062,19 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
             }
         }
         "read_page" => "Reading page text...".into(),
+        "write_file" => {
+            let p = action["path"].as_str().unwrap_or("file");
+            let verb = if action["append"].as_bool().unwrap_or(false) {
+                "Appending to"
+            } else {
+                "Writing"
+            };
+            format!("{verb} {p:?}")
+        }
+        "read_file" => format!("Reading file {:?}", action["path"].as_str().unwrap_or("")),
+        "create_docx" => format!("Creating Word DOCX {:?}", action["path"].as_str().unwrap_or("")),
+        "create_pdf" => format!("Creating PDF {:?}", action["path"].as_str().unwrap_or("")),
+        "open_file" => format!("Opening file {:?}", action["path"].as_str().unwrap_or("")),
         "wait" => format!("Waiting {:.1}s...", action["seconds"].as_f64().unwrap_or(1.0)),
         _ => kind,
     }
@@ -1168,15 +1197,22 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             if let Some((x, y)) = resolve_target(action, obs).map_err(Err)? {
                 hands::click(Some(x), Some(y), None).or_else(map_h)?;
                 hands::sleep_abortable(Duration::from_millis(120)).or_else(map_h)?;
+                // Only auto-select-all on SINGLE-LINE inputs (e.g. Address/Search/File name bars, height < 80px),
+                // NEVER on multi-line editors like Microsoft Word ("Page N content"), Notepad, or code editors!
                 let should_select_all = action["clear"].as_bool().unwrap_or(false)
                     || action
                         .get("id")
                         .and_then(|v| v.as_u64())
                         .and_then(|id| obs.get_element(id as usize))
                         .map(|el| {
-                            matches!(el.kind.as_str(), "Edit" | "ComboBox")
-                                || el.name.to_ascii_lowercase().contains("address")
-                                || el.name.to_ascii_lowercase().contains("search")
+                            let height = (el.rect[3] - el.rect[1]).abs();
+                            let name_l = el.name.to_ascii_lowercase();
+                            let is_single_line = height > 0 && height < 80;
+                            let is_bar = name_l.contains("address")
+                                || name_l.contains("search")
+                                || name_l.contains("file name")
+                                || name_l.contains("open:");
+                            is_single_line && (is_bar || el.kind == "ComboBox")
                         })
                         .unwrap_or(false);
                 if should_select_all {
@@ -1237,6 +1273,43 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             Ok(format!("scroll(v={final_v}, h={h_clicks})"))
         }
         "read_page" => Ok("read_page".into()),
+        "write_file" => {
+            let path = action["path"].as_str().unwrap_or("");
+            let content = action["content"].as_str().unwrap_or("");
+            let append = action["append"].as_bool().unwrap_or(false);
+            tools::write_file(path, content, append).map_err(Err)
+        }
+        "read_file" => Ok("read_file".into()),
+        "create_docx" => {
+            let opts = DocOptions {
+                path: action["path"].as_str().unwrap_or("document.docx"),
+                title: action["title"].as_str(),
+                subtitle: action["subtitle"].as_str(),
+                author: action["author"].as_str(),
+                markdown: action["markdown"].as_str().or_else(|| action["content"].as_str()),
+                source_md: action["source_md"].as_str(),
+                chapter_page_breaks: action["chapter_page_breaks"].as_bool().unwrap_or(true),
+                open_after: action["open_after"].as_bool().unwrap_or(false),
+            };
+            tools::create_docx(opts).map_err(Err)
+        }
+        "create_pdf" => {
+            let opts = DocOptions {
+                path: action["path"].as_str().unwrap_or("document.pdf"),
+                title: action["title"].as_str(),
+                subtitle: action["subtitle"].as_str(),
+                author: action["author"].as_str(),
+                markdown: action["markdown"].as_str().or_else(|| action["content"].as_str()),
+                source_md: action["source_md"].as_str(),
+                chapter_page_breaks: action["chapter_page_breaks"].as_bool().unwrap_or(true),
+                open_after: action["open_after"].as_bool().unwrap_or(false),
+            };
+            tools::create_pdf(opts).map_err(Err)
+        }
+        "open_file" => {
+            let path = action["path"].as_str().unwrap_or("");
+            tools::open_file(path).map_err(Err)
+        }
         "wait" => {
             let secs = action["seconds"].as_f64().unwrap_or(1.0).clamp(0.1, 10.0);
             hands::sleep_abortable(Duration::from_secs_f64(secs)).or_else(map_h)?;
@@ -1738,7 +1811,20 @@ where
         }
 
         // Track repeat-action signatures on the same window to break loops cleanly.
-        let cur_sig = (obs.summary.window_title.clone(), desc.clone());
+        // Exempt incremental `write_file` appends (different chapter content on the same file is normal progress).
+        let sig_detail = if kind == "write_file" {
+            let content_len = action["content"].as_str().map(|s| s.len()).unwrap_or(0);
+            let head: String = action["content"]
+                .as_str()
+                .unwrap_or("")
+                .chars()
+                .take(40)
+                .collect();
+            format!("{desc} [{content_len}:{head}]")
+        } else {
+            desc.clone()
+        };
+        let cur_sig = (obs.summary.window_title.clone(), sig_detail);
         if last_sig.as_ref() == Some(&cur_sig) {
             repeat_count += 1;
         } else {
@@ -1776,6 +1862,20 @@ where
             let char_len = extracted.chars().count();
             last_read_text = Some(extracted);
             Ok(format!("read_page({char_len} chars)"))
+        } else if kind == "read_file" {
+            let p = action["path"].as_str().unwrap_or("").to_string();
+            let max_c = action["max_chars"].as_u64().unwrap_or(4000) as usize;
+            let res = tokio::task::spawn_blocking(move || tools::read_file(&p, max_c))
+                .await
+                .map_err(|e| format!("read_file join error: {e}"))?;
+            match res {
+                Ok(text) => {
+                    let char_len = text.chars().count();
+                    last_read_text = Some(text);
+                    Ok(format!("read_file({char_len} chars)"))
+                }
+                Err(e) => Err(Err(e)),
+            }
         } else {
             let action_clone = action.clone();
             let obs_clone = obs.clone();

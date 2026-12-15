@@ -21,7 +21,7 @@
   - `hover` — glides without clicking to reveal hover menus/tooltips.
   - `drag` — smooth glide to start → press & hold (`left`/`right`/`middle` + optional modifiers) → ease-in-out drag → guaranteed release even if aborted mid-drag.
   - `scroll` — vertical (`clicks`) and horizontal (`h_clicks` via `MOUSEEVENTF_HWHEEL`), automatically clamping scroll position inside the content area (below browser tabs) and settling 240 ms after smooth-scroll.
-  - `type_text` — full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`), atomic optional target `id` (click + `Ctrl+A` in Edit/Address bars + type + optional `press_enter`), and automatic Win32 `CF_UNICODETEXT` clipboard paste (`Ctrl+V`) for long text (>60 chars or `"paste": true`).
+  - `type_text` — full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`), atomic optional target `id` (click + type + optional `press_enter`), smart single-line auto-`Ctrl+A` (ONLY on single-line inputs `< 80 px` tall like Address/Search/File Name bars or `"clear": true` — **never** wipes multi-line editors like Microsoft Word or Notepad), and automatic Win32 `CF_UNICODETEXT` clipboard paste (`Ctrl+V`) for long text (>60 chars or `"paste": true`).
   - `press_key` — single keys and combos (`win+r`, `ctrl+t`, `ctrl+w`, `ctrl+alt+1`, etc.) with optional `"repeat": N` (1–20).
 - **Safety & Protection**:
   - Global `Esc` kill switch (Win32 `GetAsyncKeyState(VK_ESCAPE)` polling every 15 ms, cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`; suppresses self-trigger when Phantom intentionally sends `escape`).
@@ -31,7 +31,7 @@
 
 ### 3. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
 1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:
-   - Scans 15 clickable control types (`Button`, `Edit`, `MenuItem`, `TabItem`, `ListItem`, `CheckBox`, `Hyperlink`, `ComboBox`, `Document`, `DataItem`, `TreeItem`, `SplitButton`, `RadioButton`, `HeaderItem`, `Slider`).
+   - Uses a native COM `CreatePropertyCondition` + `CreateOrCondition` filter across 15 clickable control types (`Button`, `Edit`, `MenuItem`, `TabItem`, `ListItem`, `CheckBox`, `Hyperlink`, `ComboBox`, `Document`, `DataItem`, `TreeItem`, `SplitButton`, `RadioButton`, `HeaderItem`, `Slider`) with an 800-element traversal cap so heavy multi-page Word/Office documents scan in milliseconds instead of tens of seconds.
    - Always includes taskbar buttons (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd`), tagged `[Taskbar]`.
    - Checks `TokenElevation` (`is_window_elevated`) and detects active browser loading states (`IDC_WAIT`/`IDC_APPSTARTING` or visible `"Stop"` button).
    - Provides native `read_page` text extraction (`extract_active_page_text`, up to 3,500 chars) without touching the clipboard.
@@ -48,11 +48,19 @@
 - 100% click-through (`hud.set_ignore_cursor_events(true)` + `WS_EX_TRANSPARENT`), non-focus-stealing (`WS_EX_NOACTIVATE`), capture-excluded (`WDA_EXCLUDEFROMCAPTURE` — invisible to `BitBlt` screenshots).
 - Shrinks to `1×1` when hidden to free the GPU compositor surface, and exits cleanly when the main window closes.
 
-### 5. Long-Horizon Memory, ACE Playbook, Rules & Resilience (`brain.rs`, `memory.rs`, `playbook.rs`)
+### 5. Native Document & File Creation Tools (`tools.rs`)
+Instead of fighting word-processor GUIs or risking broken copy-paste on 25–150 page books and reports, Phantom includes built-in native Rust file and publishing tools (default output folder: `%USERPROFILE%\Desktop\PhantomOutput\`, with full support for absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...`):
+- **`write_file(path, content, append)`**: Creates or appends UTF-8 files (`.md`, `.txt`, `.html`, `.csv`, `.json`, etc.) with automatic paragraph separation on append and returns exact byte size, word count, and estimated page count (~350 words/page).
+- **`read_file(path, max_chars)`**: Reads local files back into the next prompt step (one-shot context, up to 20,000 chars) so Phantom can review drafts or inspect local data.
+- **`create_docx(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)`**: Pure-Rust OOXML `.docx` ZIP builder (zero external runtime or Python dependencies!). Generates a styled cover page with page break, `Heading 1–4` hierarchy with automatic chapter page breaks, bold/italic/inline-code spans, bullet & numbered lists, indigo-accented callout blockquotes, monospaced code blocks, and styled tables (dark header row + alternating row shading). Supports compiling incremental multi-chapter `.md` drafts via `source_md` in milliseconds!
+- **`create_pdf(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)`**: Converts Markdown or `source_md` into a publication-styled HTML5 + `@page` print document and renders a crisp, verified `%PDF-` via headless Microsoft Edge (with Chrome fallback, zero flashing console windows).
+- **`open_file(path)`**: Opens any generated file in its default OS application (`ShellExecuteW("open")` on Windows, `open` on macOS, `xdg-open` on Linux).
+
+### 6. Long-Horizon Memory, ACE Playbook, Rules & Resilience (`brain.rs`, `memory.rs`, `playbook.rs`)
 - **Unlimited Steps by Default (`PHANTOM_MAX_STEPS=0`)**: Runs until the goal is achieved (`"Done in N steps — <summary>"`) or `Esc` is pressed.
 - **Persistent Task Memory (`memory.rs` → `memory/latest_memory.json`)**: Piggybacks optional `"memory"` deltas inside normal action JSON (zero extra API calls) tracking `plan`, `completed` milestones, `notes` (research facts), `current_focus`, `next_up`, and `progress` with constant-size context across hundreds/thousands of steps.
 - **Self-Evolving ACE Playbook (`playbook.rs` → `playbook.md`)**: Inspired by `ace-agent/ace` (`arXiv:2510.04618`). Injects only `GENERAL` + active app section (~150–250 tokens). After runs with ≥2 steps, a single non-blocking text-only Reflector+Curator call scores `[id]` bullets (`helpful`/`harmful`), applies `ADD`/`UPDATE`/`DELETE` deltas with near-duplicate filtering, and prunes harmful tips.
-- **User Rules (`rules.md`)**: Highest-priority user rules loaded fresh on every run and editable in **Settings** (never interfere with user tabs, open new tab `Ctrl+T`, clean up temporary tabs `Ctrl+W`, etc.).
+- **User Rules (`rules.md`)**: Highest-priority user rules loaded fresh on every run and editable in **Settings** (never interfere with user tabs, stay in YOUR newly opened `Ctrl+T` tab even if a similar site is already open in another tab, clean up temporary tabs with `Ctrl+W`, etc.).
 - **Downloads Verification (`DownloadsTracker`)**: Snapshots `%USERPROFILE%\Downloads` at run start and reports active `.crdownload`/`.part`/growing or newly completed files every step so Phantom never claims a download succeeded prematurely.
 - **Token Saver (`PHANTOM_TOKEN_MODE`)**: `eco` (960 px q65, 85 elements), `balanced` (1280 px q72, 120 elements), `high` (1600 px q82, 180 elements), plus automatic pruning of noisy system tray items & empty containers, live token counter in UI, and exponential-backoff API retries (4 attempts on 429/5xx/network hiccups).
 - **Zero-Leak Memory Bounds**: Strips heavy base64 preview images from React feed history (cap 150 items), keeps a rolling window of 30 step PNGs in `logs/last_run/`, compacts old step element samples after 10 steps, and cleanly terminates the process on window close.
@@ -64,7 +72,7 @@
 ```text
 Phantom/
 ├── src-tauri/
-│   ├── Cargo.toml             # Rust deps (tauri 2, windows 0.58, ort, reqwest, image, ab_glyph)
+│   ├── Cargo.toml             # Rust deps (tauri 2, windows 0.58, ort, reqwest, image, ab_glyph, zip)
 │   ├── tauri.conf.json        # Main desktop window + fullscreen transparent spotlight window
 │   ├── capabilities/          # Tauri 2 window & event permissions
 │   └── src/
@@ -73,8 +81,9 @@ Phantom/
 │       ├── device.rs          # Cached cross-platform DeviceProfile (OS, CPU, RAM, GPU, displays)
 │       ├── hands.rs           # DPI=2, native-Hz Bézier motion, SendInput, UIPI check, Esc switch
 │       ├── capture.rs         # Multi-monitor GDI BitBlt capture, ab_glyph boxes, click dots
-│       ├── eyes.rs            # Layer 1 UIA + Taskbar + elevation + loading + read_page
+│       ├── eyes.rs            # Layer 1 UIA (native COM filter) + Taskbar + elevation + loading + read_page
 │       ├── vision.rs          # Layer 2 WinRT OCR ∥ Layer 3 OmniParser v2.0 ONNX fusion
+│       ├── tools.rs           # Native file, Markdown, Word (.docx OOXML), PDF (headless Edge), & open_file tools
 │       ├── brain.rs           # LLM client (retries), DownloadsTracker, loop guard, RunLogger
 │       ├── memory.rs          # Persistent long-horizon TaskMemory
 │       └── playbook.rs        # Native Rust ACE Playbook (app-scoped retrieval + post-run Reflector)

@@ -4,6 +4,24 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.7] — Native Document Tools (`.docx` / `.pdf` / `.md`), Word Typing Fix, Faster UIA & Tab Isolation
+- **Native Document & File Publishing Tools (`src-tauri/src/tools.rs`, `brain.rs`, `lib.rs`)**:
+  - Added 5 built-in native Rust tools callable directly by the agent:
+    - `write_file(path, content, append)` — creates or appends UTF-8 files (`.md`, `.txt`, `.html`, `.csv`, `.json`, etc.) into `%USERPROFILE%\Desktop\PhantomOutput\` (or explicit path) and reports exact byte size, word count, and estimated page count (~350 words/page).
+    - `read_file(path, max_chars)` — reads local drafts/files back into the next prompt step (one-shot context, like `read_page`).
+    - `create_docx(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)` — pure-Rust OOXML `.docx` generator (`zip` deflate) producing a styled cover page, `Heading 1–4`, bold/italic/inline-code, bullet & numbered lists, indigo callout blockquotes, code blocks, styled tables (dark header + zebra rows), and chapter page breaks; compiles long multi-chapter `.md` manuscripts (`source_md`) into a formatted Word document in milliseconds.
+    - `create_pdf(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)` — renders Markdown or `source_md` into publication-styled HTML5 + `@page` print CSS and exports a verified `%PDF-` via headless Microsoft Edge (`--headless=new --print-to-pdf`, Chrome fallback, zero console flash).
+    - `open_file(path)` — opens any generated document in its default Windows app via `ShellExecuteW("open")`.
+  - Updated `SYSTEM_PROMPT` to instruct Phantom to research in Chrome, author long books/reports incrementally via `write_file(append: true)`, and compile cleanly via `create_docx` / `create_pdf` (`open_after: true`).
+  - Fingerprinted `write_file` content length + prefix in the loop detector so sequential chapter appends never trigger a false `LOOP WARNING`.
+- **Fixed Word Multi-Page Text-Wiping Bug (`brain.rs`)**:
+  - Restricted `type_text` auto-`Ctrl+A` strictly to **single-line inputs** (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or explicit `"clear": true`). Multi-line editors like Microsoft Word (`"Page N content"`), Notepad, and code editors are never auto-wiped when pasting or typing.
+- **Fixed 19.4 s UIA Slowdown on Multi-Page Word Docs (`eyes.rs`, `Cargo.toml`)**:
+  - Replaced `CreateTrueCondition()` with a native COM `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across all 15 clickable control types and capped traversal at 800 elements.
+- **Browser Tab Isolation (`rules.md`, `brain.rs`)**:
+  - Added an explicit rule forbidding Phantom from abandoning its newly created `Ctrl+T` tab or switching into any of the user's pre-existing tabs — even if the same website is already open in another tab.
+- **Verification**: Added `tools::tests::test_native_file_docx_and_pdf_tools` validating `write_file` (create + append), `read_file`, valid OOXML `.docx` ZIP contents, and valid `%PDF-` output via headless Edge.
+
 ## [v0.6] — Device Profiler, ACE Playbook, Clean Exit & Zero-Leak Hardening
 - **Cached Cross-Platform Device Profiler (`device.rs` → `device.json`)**:
   - Probes OS & Windows build, CPU model & thread count, total RAM, GPU name, and all connected displays' resolutions & refresh rates once on startup and caches to `device.json`.

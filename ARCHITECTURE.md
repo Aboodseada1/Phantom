@@ -25,6 +25,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 │  │     │          + rules.md + DownloadsTracker + RunLogger          │  │
 │  │     ├──► playbook.rs (ACE: app-scoped tips + post-run Reflector)  │  │
 │  │     ├──► memory.rs   (persistent TaskMemory: plan/notes/progress) │  │
+│  │     ├──► tools.rs    (native write/read file, .docx, .pdf, open)  │  │
 │  │     ├──► eyes.rs     (L1 UIA + Taskbar + Elev + Loading + Text)   │  │
 │  │     │      ├──► capture.rs (Multi-mon GDI BitBlt + ab_glyph)      │  │
 │  │     │      └──► vision.rs  (L2 WinRT OCR ∥ L3 OmniParser ONNX)    │  │
@@ -68,13 +69,22 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 - `ab_glyph` renders anti-aliased Segoe UI Bold labels onto vivid red (UIA/Taskbar) and orange-red (Vision/OCR/Icon) 2 px bounding boxes, saving `debug/annotated.png`.
 
 ### 4. `eyes.rs` & `vision.rs` — 3-Layer Hybrid Vision
-- **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` scans 15 control types on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`. Checks `TokenElevation`, busy cursor (`IDC_WAIT`/`IDC_APPSTARTING`), browser `"Stop"` loading button, and implements `extract_active_page_text()` (`read_page`).
+- **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` uses a native C++ `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across 15 clickable control types (capped at 800 elements) on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`, preventing multi-second COM enumeration stalls inside huge Word/Office documents. Checks `TokenElevation`, busy cursor (`IDC_WAIT`/`IDC_APPSTARTING`), browser `"Stop"` loading button, and implements `extract_active_page_text()` (`read_page`).
 - **Layer 2 (`vision.rs`)**: Windows 11 Native WinRT `OcrEngine` (~50–65 ms offline). Explicitly calls `sbmp.Close()` after recognition.
 - **Layer 3 (`vision.rs`)**: `ort` (`2.0.0-rc.10`) runs `models/omniparser_v2_icon_detect.onnx` (640×640 letterbox YOLOv8, 6 intra-op threads, NumPy-style NMS, ~130 ms) **in parallel** with WinRT OCR via `std::thread::scope`.
 - **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
 
-### 5. `brain.rs`, `memory.rs`, `playbook.rs` — Agent Brain & Learning
+### 5. `tools.rs` — Native Document & File Publishing Engine
+- **Path Resolution**: Relative paths default to `%USERPROFILE%\Desktop\PhantomOutput\` (created automatically); absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...` resolve cleanly.
+- **Shared Markdown AST**: Single lightweight parser supporting `#`–`####` headings, `**bold**`, `*italic*`, `***bold italic***`, `` `inline code` ``, bullet/numbered lists, blockquotes, fenced code blocks, Markdown tables, horizontal rules, and explicit page breaks (`<!-- pagebreak -->`, `\pagebreak`, `===PAGEBREAK===`).
+- **Word `.docx` (`create_docx`)**: Builds a valid OOXML ZIP archive (`[Content_Types].xml`, `_rels/.rels`, `word/_rels/document.xml.rels`, `word/styles.xml`, `word/document.xml`) natively in Rust using `zip` (deflate). Supports cover pages, automatic chapter page breaks (`<w:pageBreakBefore/>`), styled tables, and compiling multi-chapter `.md` manuscripts via `source_md`.
+- **PDF (`create_pdf`)**: Renders the Markdown AST into a self-contained HTML5 + `@page` print document and invokes headless Microsoft Edge (`msedge.exe --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=...` with `CREATE_NO_WINDOW` and Chrome fallback), verifying `%PDF-` header bytes before deleting the temporary HTML file.
+- **File I/O & Launch**: `write_file` (create/append with word & estimated page telemetry), `read_file` (one-shot prompt injection just like `read_page`), and `open_file` (`ShellExecuteW("open")` on Windows).
+
+### 6. `brain.rs`, `memory.rs`, `playbook.rs` — Agent Brain & Learning
 - **Zero Artificial Delays**: Only a 60 ms OS input flush after normal actions (240 ms after `scroll` so smooth-scroll finishes before UIA capture). The LLM's own thinking time + explicit `wait` actions drive pacing.
+- **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) — never wiping multi-line Word/Notepad documents.
+- **Incremental Write Loop Exemption**: Consecutive `write_file` calls include a content length + prefix fingerprint in the repeat-action signature so writing sequential book chapters never trips a false `LOOP WARNING`.
 - **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.
 - **TaskMemory (`memory.rs`)**: Piggybacks optional `"memory"` updates in action JSON and writes `memory/latest_memory.json` + `memory/task_<id>.json`.
 - **ACE Playbook (`playbook.rs`)**: App-scoped retrieval injects only `GENERAL` + active app section (max 12 bullets ranked by `helpful - harmful`). After runs with ≥2 steps, spawns a non-blocking background Reflector+Curator pass (text-only `openai/gpt-oss-120b` on `aaseada.com`) to update bullet scores and apply deduplicated `ADD`/`UPDATE`/`DELETE` deltas to `playbook.md`.

@@ -7,6 +7,7 @@ pub mod eyes;
 pub mod hands;
 pub mod memory;
 pub mod playbook;
+pub mod tools;
 pub mod vision;
 
 use std::path::PathBuf;
