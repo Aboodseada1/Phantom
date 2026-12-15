@@ -339,6 +339,52 @@ fn draw_text(img: &mut RgbImage, x: i32, y: i32, text: &str, px_size: f32, color
     }
 }
 
+/// Draw subtle resolution-independent normalized `0..1000` coordinate gridlines & edge rulers
+/// so any VLM can locate exact `(nx, ny)` coordinates on 720p, 1080p, 1440p, 4K, or ultrawide displays.
+fn draw_normalized_ruler_grid(img: &mut RgbImage) {
+    let w = img.width() as i32;
+    let h = img.height() as i32;
+    if w < 320 || h < 200 {
+        return;
+    }
+    let grid_col = Rgb([56, 189, 248]); // subtle sky-cyan
+    let pill_bg = Rgb([15, 23, 42]);
+    let pill_fg = Rgb([125, 211, 252]);
+    let font_sz = (h as f32 * 0.0105).clamp(10.0, 20.0);
+
+    // Faint dotted gridlines every 100 normalized units (10% of screen width/height)
+    for step in (100..=900).step_by(100) {
+        let gx = ((step as f64 / 1000.0) * w as f64).round() as i32;
+        let gy = ((step as f64 / 1000.0) * h as f64).round() as i32;
+
+        // Vertical dotted line (every 4th pixel, 14% alpha)
+        for y in (0..h).step_by(4) {
+            blend_px(img, gx, y, grid_col, 0.14);
+        }
+        // Horizontal dotted line (every 4th pixel, 14% alpha)
+        for x in (0..w).step_by(4) {
+            blend_px(img, x, gy, grid_col, 0.14);
+        }
+
+        let label = step.to_string();
+        let (tw, th) = measure_text(&label, font_sz);
+        let pad_x = 3;
+        let pad_y = 1;
+        let pw = tw + pad_x * 2;
+        let ph = th + pad_y * 2;
+
+        // Top-edge X ruler pill
+        let tx = (gx - pw / 2).clamp(0, (w - pw).max(0));
+        fill_rect(img, tx, 0, tx + pw, ph, pill_bg);
+        draw_text(img, tx + pad_x, pad_y, &label, font_sz, pill_fg);
+
+        // Left-edge Y ruler pill
+        let ty = (gy - ph / 2).clamp(0, (h - ph).max(0));
+        fill_rect(img, 0, ty, pw, ty + ph, pill_bg);
+        draw_text(img, pad_x, ty + pad_y, &label, font_sz, pill_fg);
+    }
+}
+
 pub fn annotate_image(
     base: &RgbImage,
     elements: &[UIElement],
@@ -348,6 +394,12 @@ pub fn annotate_image(
     let mut img = base.clone();
     let img_w = img.width() as i32;
     let img_h = img.height() as i32;
+
+    // Draw subtle normalized 0..1000 ruler grid first so element boxes & IDs sit cleanly on top.
+    draw_normalized_ruler_grid(&mut img);
+
+    let box_thickness = ((img_w as f32) / 1280.0).clamp(1.0, 3.0).round() as i32;
+    let label_font_sz = (img_h as f32 * 0.0105).clamp(11.5, 22.0);
 
     let uia_box = Rgb([225, 30, 30]);
     let uia_pill = Rgb([210, 20, 20]);
@@ -368,10 +420,10 @@ pub fn annotate_image(
         let box_col = if is_vision { vis_box } else { uia_box };
         let pill_col = if is_vision { vis_pill } else { uia_pill };
 
-        stroke_rect(&mut img, x1, y1, x2, y2, 2, box_col);
+        stroke_rect(&mut img, x1, y1, x2, y2, box_thickness, box_col);
 
         let label = el.id.to_string();
-        let (tw, th) = measure_text(&label, 14.5);
+        let (tw, th) = measure_text(&label, label_font_sz);
         let pad_x = 4;
         let pad_y = 1;
         let pill_w = tw + pad_x * 2;
@@ -385,7 +437,7 @@ pub fn annotate_image(
         };
 
         fill_rect(&mut img, lx, ly, lx + pill_w, ly + pill_h, pill_col);
-        draw_text(&mut img, lx + pad_x, ly + pad_y, &label, 14.5, white);
+        draw_text(&mut img, lx + pad_x, ly + pad_y, &label, label_font_sz, white);
     }
 
     if let Some(parent) = output_path.parent() {

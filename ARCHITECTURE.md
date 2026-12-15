@@ -66,7 +66,8 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 ### 3. `capture.rs` — Multi-Monitor Capture & Rendering
 - `EnumDisplayMonitors` + `GetMonitorInfoW` enumerates all monitors with negative/positive virtual desktop offsets.
 - `BitBlt` + top-down 32-bit `GetDIBits` captures 2560×1440 in ~12 ms and strictly cleans up `SelectObject` / `DeleteObject` / `DeleteDC` / `ReleaseDC`.
-- `ab_glyph` renders anti-aliased Segoe UI Bold labels onto vivid red (UIA/Taskbar) and orange-red (Vision/OCR/Icon) 2 px bounding boxes, saving `debug/annotated.png`.
+- `ab_glyph` renders anti-aliased Segoe UI Bold labels onto vivid red (UIA/Taskbar) and orange-red (Vision/OCR/Icon) bounding boxes whose stroke thickness (`1..3 px`) and font size scale proportionally to display resolution.
+- Draws subtle 14%-alpha `100..900` normalized coordinate dotted gridlines and dark-pill top/left edge rulers onto every annotated screenshot (`debug/annotated.png`) so VLMs can pinpoint unboxed areas accurately on any display size (720p, 1080p, 1440p, 4K, ultrawide, and negative-offset multi-monitor setups).
 
 ### 4. `eyes.rs` & `vision.rs` — 3-Layer Hybrid Vision
 - **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` uses a native C++ `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across 15 clickable control types (capped at 800 elements) on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`, preventing multi-second COM enumeration stalls inside huge Word/Office documents. Checks `TokenElevation`, busy cursor (`IDC_WAIT`/`IDC_APPSTARTING`), browser `"Stop"` loading button, and implements `extract_active_page_text()` (`read_page`).
@@ -74,15 +75,19 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 - **Layer 3 (`vision.rs`)**: `ort` (`2.0.0-rc.10`) runs `models/omniparser_v2_icon_detect.onnx` (640×640 letterbox YOLOv8, 6 intra-op threads, NumPy-style NMS, ~130 ms) **in parallel** with WinRT OCR via `std::thread::scope`.
 - **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
 
-### 5. `tools.rs` — Native Document & File Publishing Engine
-- **Path Resolution**: Relative paths default to `%USERPROFILE%\Desktop\PhantomOutput\` (created automatically); absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...` resolve cleanly.
-- **Shared Markdown AST**: Single lightweight parser supporting `#`–`####` headings, `**bold**`, `*italic*`, `***bold italic***`, `` `inline code` ``, bullet/numbered lists, blockquotes, fenced code blocks, Markdown tables, horizontal rules, and explicit page breaks (`<!-- pagebreak -->`, `\pagebreak`, `===PAGEBREAK===`).
-- **Word `.docx` (`create_docx`)**: Builds a valid OOXML ZIP archive (`[Content_Types].xml`, `_rels/.rels`, `word/_rels/document.xml.rels`, `word/styles.xml`, `word/document.xml`) natively in Rust using `zip` (deflate). Supports cover pages, automatic chapter page breaks (`<w:pageBreakBefore/>`), styled tables, and compiling multi-chapter `.md` manuscripts via `source_md`.
-- **PDF (`create_pdf`)**: Renders the Markdown AST into a self-contained HTML5 + `@page` print document and invokes headless Microsoft Edge (`msedge.exe --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=...` with `CREATE_NO_WINDOW` and Chrome fallback), verifying `%PDF-` header bytes before deleting the temporary HTML file.
-- **File I/O & Launch**: `write_file` (create/append with word & estimated page telemetry), `read_file` (one-shot prompt injection just like `read_page`), and `open_file` (`ShellExecuteW("open")` on Windows).
+### 5. `tools.rs` — Native Power Tools Engine (14 Built-In Tools)
+- **OS Window & App Control**: `list_windows` (`EnumWindows` + `QueryFullProcessImageNameW`), `focus_window` (`SW_RESTORE` + `AttachThreadInput` + `SetForegroundWindow`), `launch_app` (`ShellExecuteW`).
+- **Safe Shell Runner**: `run_command` executes PowerShell (Windows) / `sh` (Unix) with `CREATE_NO_WINDOW`, live `Esc` abort polling, timeout (2–120 s), 6,000-char stdout/stderr capture, and destructive-command blocklist.
+- **Headless Web & Downloads**: `fetch_url` (HTML-to-clean-text extractor via `reqwest`, up to 16,000 chars) and `download_file` (direct verified HTTP(S) download into `Downloads` or custom path).
+- **Filesystem & Archives**: `list_dir` (sorted directory listing with human-readable sizes) and `unzip_file` (Zip Slip-safe `.zip` extractor).
+- **Documents & Publishing**: Shared Markdown AST powering pure-Rust OOXML `create_docx` (`zip` deflate, cover page, styles, tables, chapter page breaks, `source_md` compilation) and headless Edge/Chrome `create_pdf`, plus `write_file`, `read_file`, and `open_file`.
+- **Studio MIDI (`create_midi`)**: Pure-Rust SMF Format 1 (480 TPQN) binary MIDI encoder with tempo/time-sig track, multi-channel tracks, note-name parsing (`"C2"`, `"F#1"`), GM drum channel 9, and `loop_beats`/`total_beats` auto-tiling for exact-duration tracks.
 
 ### 6. `brain.rs`, `memory.rs`, `playbook.rs` — Agent Brain & Learning
 - **Zero Artificial Delays**: Only a 60 ms OS input flush after normal actions (240 ms after `scroll` so smooth-scroll finishes before UIA capture). The LLM's own thinking time + explicit `wait` actions drive pacing.
+- **Resolution-Independent `0..1000` Coordinates**: Every element in the prompt carries `@(nx,ny)`, and `resolve_point_fields()` dynamically projects `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny`) onto `obs.summary.monitor` `(left, top, width, height)`.
+- **`batch` Multi-Action Macros**: Runs up to 25 sub-actions in one LLM turn with 45 ms inter-step pacing and instant `Esc`/`FAILSAFE` abort checks.
+- **Blind-Model Silent Proxy-Fallback Guard**: Inside `LlmClient::chat()`, detects when a proxy silently routes a vision request to a known text-only model (`openai/gpt-oss-120b`, etc.) and retries up to 2× with 850 ms abortable delay to recover the real vision pool; bumped `max_tokens` to `1400` for rich JSON tool payloads.
 - **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) — never wiping multi-line Word/Notepad documents.
 - **Incremental Write Loop Exemption**: Consecutive `write_file` calls include a content length + prefix fingerprint in the repeat-action signature so writing sequential book chapters never trips a false `LOOP WARNING`.
 - **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.

@@ -4,6 +4,23 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.8] — Resolution-Independent `0..1000` Grounding, `batch` Macros, Blind-Fallback Guard & 9 Power Tools
+- **Resolution-Independent `0..1000` Coordinate System (`capture.rs`, `brain.rs`)**:
+  - Works identically on **any display, resolution, DPI, or multi-monitor offset** (`720p`, `1080p`, `1440p`, `4K`, ultrawide, negative-offset secondary monitors).
+  - Draws subtle 14%-alpha sky-cyan `100..900` dotted gridlines and top/left dark-pill edge rulers on every annotated screenshot, and scales box stroke thickness & label font sizes proportionally to screen dimensions.
+  - Emits normalized center coordinates `@(nx,ny)` on every UI element in the prompt and resolves `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny` for drags) dynamically into exact physical pixels using `obs.summary.monitor`.
+- **`batch` Multi-Action Macro Tool (`brain.rs`)**:
+  - Executes up to 25 chained GUI actions (clicks, keys, drags, types, waits) in a single LLM call with 45 ms pacing and instant `Esc` / `FAILSAFE` checks between sub-steps.
+- **Blind-Model Silent Proxy-Fallback Guard (`brain.rs`)**:
+  - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b`) and retries up to 2× to regain the vision pool; bumped `max_tokens` from `640` to `1400` for rich tool JSON payloads.
+- **9 New Native Power Tools (`tools.rs`, `brain.rs`)**:
+  - **OS Window & App Control**: `list_windows`, `focus_window` (`SW_RESTORE` + `AttachThreadInput` + `SetForegroundWindow`), `launch_app`.
+  - **Safe Shell Runner**: `run_command` (PowerShell/sh with `CREATE_NO_WINDOW`, `Esc` abort, 2–120 s timeout, 6,000-char stdout/stderr capture, destructive-command blocklist).
+  - **Instant Web & Downloads**: `fetch_url` (headless HTML→clean-text reader) and `download_file` (direct verified HTTP(S) download).
+  - **Filesystem & Archives**: `list_dir` and Zip Slip-safe `unzip_file`.
+  - **Studio MIDI Generator**: `create_midi` — pure-Rust SMF Format 1 (480 TPQN) multi-track `.mid` generator supporting note names (`"C2"`, `"F#1"`), GM drum channel 9, and `loop_beats`/`total_beats` auto-tiling for exact-duration DAW projects (e.g. 30-second hard 808 trap beats for FL Studio in 1 step).
+- **Verification**: Added unit tests verifying normalized `0..1000` coordinate mapping across 1080p/1440p/4K/negative-offset multi-monitors, blind-model detection, `create_midi` exact 30.0s multi-track SMF output, `unzip_file`, `list_dir`, `list_windows`, and `run_command` + safety blocklist (4/4 tests passing, 0 warnings).
+
 ## [v0.7] — Native Document Tools (`.docx` / `.pdf` / `.md`), Word Typing Fix, Faster UIA & Tab Isolation
 - **Native Document & File Publishing Tools (`src-tauri/src/tools.rs`, `brain.rs`, `lib.rs`)**:
   - Added 5 built-in native Rust tools callable directly by the agent:

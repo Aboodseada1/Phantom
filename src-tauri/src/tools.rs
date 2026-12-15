@@ -7,13 +7,14 @@
 //! - `open_file`: opens any generated file in its default OS application (`ShellExecuteW`).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use serde_json::Value;
 use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -1421,10 +1422,910 @@ pub fn create_pdf(opts: DocOptions<'_>) -> Result<String, String> {
     Ok(summary)
 }
 
+// ===========================================================================
+// OS Window & App Management (`list_windows`, `focus_window`, `launch_app`)
+// ===========================================================================
+
+#[cfg(windows)]
+#[derive(Debug, Clone)]
+struct TopWindowInfo {
+    hwnd: isize,
+    title: String,
+    exe: String,
+    minimized: bool,
+    active: bool,
+}
+
+#[cfg(windows)]
+fn enumerate_top_windows() -> Vec<TopWindowInfo> {
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM};
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    };
+
+    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return BOOL(1);
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let got = GetWindowTextW(hwnd, &mut buf);
+        if got <= 0 {
+            return BOOL(1);
+        }
+        let title = String::from_utf16_lossy(&buf[..got as usize]).trim().to_string();
+        if title.is_empty()
+            || title == "Program Manager"
+            || title == "Windows Input Experience"
+            || title == "Phantom HUD"
+        {
+            return BOOL(1);
+        }
+
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut exe = String::new();
+        if pid != 0 {
+            if let Ok(proc_h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                let mut pbuf = vec![0u16; 512];
+                let mut plen = pbuf.len() as u32;
+                if QueryFullProcessImageNameW(
+                    proc_h,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(pbuf.as_mut_ptr()),
+                    &mut plen,
+                )
+                .is_ok()
+                {
+                    let full = String::from_utf16_lossy(&pbuf[..plen as usize]);
+                    exe = Path::new(&full)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or(full);
+                }
+                let _ = CloseHandle(proc_h);
+            }
+        }
+
+        let list = &mut *(lparam.0 as *mut Vec<TopWindowInfo>);
+        list.push(TopWindowInfo {
+            hwnd: hwnd.0 as isize,
+            title,
+            exe,
+            minimized: IsIconic(hwnd).as_bool(),
+            active: hwnd == GetForegroundWindow(),
+        });
+        BOOL(1)
+    }
+
+    let mut out: Vec<TopWindowInfo> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+
+/// List all visible desktop windows (title, process name, active/minimized state).
+pub fn list_windows() -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let wins = enumerate_top_windows();
+        if wins.is_empty() {
+            return Ok("[Open Windows: none]".into());
+        }
+        let mut lines = vec![format!("[Open Windows ({})]", wins.len())];
+        for (idx, w) in wins.iter().take(40).enumerate() {
+            let state = if w.active {
+                " [ACTIVE]"
+            } else if w.minimized {
+                " [MINIMIZED]"
+            } else {
+                ""
+            };
+            let exe = if w.exe.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", w.exe)
+            };
+            lines.push(format!("{}. {:?}{}{}", idx + 1, w.title, exe, state));
+        }
+        Ok(lines.join("\n"))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok("[list_windows is currently implemented for Windows]".into())
+    }
+}
+
+/// Instantly restore and focus a running window matching `query` (by title or exe name).
+pub fn focus_window(query: &str) -> Result<String, String> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Err("focus_window requires a non-empty `query` (e.g. \"FL Studio\", \"Chrome\")".into());
+    }
+
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, IsIconic,
+            SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        };
+
+        let wins = enumerate_top_windows();
+        let matched = wins
+            .iter()
+            .find(|w| w.title.to_ascii_lowercase().contains(&q))
+            .or_else(|| wins.iter().find(|w| w.exe.to_ascii_lowercase().contains(&q)))
+            .cloned()
+            .ok_or_else(|| {
+                let sample: Vec<String> = wins
+                    .iter()
+                    .take(12)
+                    .map(|w| format!("{:?} ({})", w.title, w.exe))
+                    .collect();
+                format!(
+                    "No open window matched {query:?}. Open windows: {}",
+                    sample.join(", ")
+                )
+            })?;
+
+        let hwnd = HWND(matched.hwnd as *mut core::ffi::c_void);
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            let fg = GetForegroundWindow();
+            let fg_tid = GetWindowThreadProcessId(fg, None);
+            let cur_tid = GetCurrentThreadId();
+            let attached = fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(cur_tid, fg_tid, false);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(140));
+        Ok(format!(
+            "Focused window {:?} ({})",
+            matched.title, matched.exe
+        ))
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err(format!("focus_window({query:?}) not yet implemented on this OS"))
+    }
+}
+
+/// Launch any application, executable, URL, or registered protocol cleanly via the OS shell.
+pub fn launch_app(target: &str, args: Option<&str>) -> Result<String, String> {
+    let t = target.trim();
+    if t.is_empty() {
+        return Err("launch_app requires a non-empty `target`".into());
+    }
+
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        let verb: Vec<u16> = "open\0".encode_utf16().collect();
+        let file_w: Vec<u16> = format!("{t}\0").encode_utf16().collect();
+        let args_w: Option<Vec<u16>> = args
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|a| format!("{a}\0").encode_utf16().collect());
+        let args_ptr = match &args_w {
+            Some(v) => PCWSTR(v.as_ptr()),
+            None => PCWSTR::null(),
+        };
+
+        let hinst = unsafe {
+            ShellExecuteW(
+                None,
+                PCWSTR(verb.as_ptr()),
+                PCWSTR(file_w.as_ptr()),
+                args_ptr,
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (hinst.0 as isize) <= 32 {
+            return Err(format!(
+                "ShellExecuteW failed (code {}) launching {t:?}",
+                hinst.0 as isize
+            ));
+        }
+        Ok(format!("Launched {t:?}"))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let mut cmd = Command::new(t);
+        if let Some(a) = args.map(str::trim).filter(|s| !s.is_empty()) {
+            cmd.args(a.split_whitespace());
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed launching {t:?}: {e}"))?;
+        Ok(format!("Launched {t:?}"))
+    }
+}
+
+// ===========================================================================
+// Safe Shell Runner (`run_command`)
+// ===========================================================================
+
+const BLOCKED_CMD_PATTERNS: &[&str] = &[
+    "format c:",
+    "format d:",
+    "diskpart",
+    "bcdedit",
+    "rm -rf /",
+    "del /s /q c:\\",
+    "del /f /s /q c:\\",
+    "rd /s /q c:\\",
+    "remove-item -recurse c:\\",
+    "remove-item -force -recurse c:\\",
+    "reg delete hklm",
+    "shutdown /",
+    "shutdown -",
+    "stop-computer",
+    "restart-computer",
+];
+
+/// Execute a PowerShell (Windows) or shell (Unix) command with timeout, Esc-abort, and safety checks.
+pub fn run_command(command: &str, cwd: Option<&str>, timeout_secs: u64) -> Result<String, String> {
+    let cmd_str = command.trim();
+    if cmd_str.is_empty() {
+        return Err("run_command requires a non-empty `command`".into());
+    }
+    let lower = cmd_str.to_ascii_lowercase();
+    for bad in BLOCKED_CMD_PATTERNS {
+        if lower.contains(bad) {
+            return Err(format!(
+                "Blocked potentially destructive command matching safety rule ({bad:?})"
+            ));
+        }
+    }
+
+    let timeout = Duration::from_secs(timeout_secs.clamp(2, 120));
+    let mut cmd = if cfg!(windows) {
+        let mut c = Command::new("powershell.exe");
+        c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str]);
+        #[cfg(windows)]
+        c.creation_flags(CREATE_NO_WINDOW);
+        c
+    } else {
+        let mut c = Command::new("sh");
+        c.args(["-c", cmd_str]);
+        c
+    };
+
+    if let Some(dir) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+        let p = resolve_path(dir, None)?;
+        if p.is_dir() {
+            cmd.current_dir(p);
+        }
+    }
+
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed spawning shell command: {e}"))?;
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stdout_pipe.take() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut s) = stderr_pipe.take() {
+            let _ = s.read_to_end(&mut buf);
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        if crate::hands::is_aborted() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Command aborted by Esc kill switch".into());
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!(
+                        "Command timed out after {}s: {cmd_str:?}",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(35));
+            }
+            Err(e) => return Err(format!("Command wait error: {e}")),
+        }
+    };
+
+    let out = stdout_handle.join().unwrap_or_default();
+    let err = stderr_handle.join().unwrap_or_default();
+    let code = status.code().unwrap_or(-1);
+
+    let mut combined = format!(
+        "[Command exit={code} in {}ms]\n",
+        start.elapsed().as_millis()
+    );
+    if !out.trim().is_empty() {
+        combined.push_str(out.trim());
+    }
+    if !err.trim().is_empty() {
+        if !out.trim().is_empty() {
+            combined.push_str("\n[stderr]\n");
+        }
+        combined.push_str(err.trim());
+    }
+    if out.trim().is_empty() && err.trim().is_empty() {
+        combined.push_str("(no output)");
+    }
+
+    let max_chars = 6000;
+    if combined.chars().count() > max_chars {
+        let clipped: String = combined.chars().take(max_chars).collect();
+        Ok(format!("{clipped}\n... [truncated to {max_chars} chars]"))
+    } else {
+        Ok(combined)
+    }
+}
+
+// ===========================================================================
+// Filesystem & Archive Tools (`list_dir`, `unzip_file`)
+// ===========================================================================
+
+/// List files and subdirectories inside `path` (default: `Desktop\PhantomOutput`).
+pub fn list_dir(path: Option<&str>, max_entries: usize) -> Result<String, String> {
+    let dir = match path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => resolve_path(p, None)?,
+        None => default_output_dir(),
+    };
+    if !dir.is_dir() {
+        return Err(format!("Directory does not exist: {}", dir.display()));
+    }
+    let mut dirs: Vec<String> = Vec::new();
+    let mut files: Vec<String> = Vec::new();
+    let rd = fs::read_dir(&dir)
+        .map_err(|e| format!("Failed reading directory {}: {e}", dir.display()))?;
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_dir() {
+                dirs.push(format!("[DIR]  {name}/"));
+            } else {
+                let sz = meta.len();
+                let sz_str = if sz >= 1024 * 1024 {
+                    format!("{:.2} MB", sz as f64 / (1024.0 * 1024.0))
+                } else if sz >= 1024 {
+                    format!("{:.1} KB", sz as f64 / 1024.0)
+                } else {
+                    format!("{sz} B")
+                };
+                files.push(format!("[FILE] {name} ({sz_str})"));
+            }
+        }
+    }
+    dirs.sort();
+    files.sort();
+    let total = dirs.len() + files.len();
+    let limit = max_entries.clamp(10, 200);
+    let mut lines = vec![format!("[Directory: {} ({total} items)]", dir.display())];
+    for item in dirs.into_iter().chain(files.into_iter()).take(limit) {
+        lines.push(item);
+    }
+    if total > limit {
+        lines.push(format!("... ({} more items omitted)", total - limit));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Extract a `.zip` archive cleanly (with Zip Slip path safety).
+pub fn unzip_file(zip_path: &str, dest_dir: Option<&str>) -> Result<String, String> {
+    let src = resolve_path(zip_path, None)?;
+    if !src.is_file() {
+        return Err(format!("ZIP archive not found: {}", src.display()));
+    }
+    let dest = match dest_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(d) => resolve_path(d, None)?,
+        None => {
+            let stem = src
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "extracted".into());
+            src.parent()
+                .map(|p| p.join(&stem))
+                .unwrap_or_else(|| default_output_dir().join(&stem))
+        }
+    };
+    fs::create_dir_all(&dest)
+        .map_err(|e| format!("Failed creating extract dir {}: {e}", dest.display()))?;
+
+    let f = File::open(&src).map_err(|e| format!("Failed opening {}: {e}", src.display()))?;
+    let mut archive =
+        ZipArchive::new(f).map_err(|e| format!("Invalid ZIP archive {}: {e}", src.display()))?;
+    let mut count = 0usize;
+
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("ZIP entry error at #{i}: {e}"))?;
+        let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue; // skip unsafe path traversal entries
+        };
+        let out_path = dest.join(rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("Failed creating {}: {e}", out_path.display()))?;
+        } else {
+            ensure_parent_dir(&out_path)?;
+            let mut out_f = File::create(&out_path)
+                .map_err(|e| format!("Failed creating {}: {e}", out_path.display()))?;
+            std::io::copy(&mut entry, &mut out_f)
+                .map_err(|e| format!("Failed extracting {}: {e}", out_path.display()))?;
+            count += 1;
+        }
+    }
+
+    Ok(format!("Extracted {count} files -> {}", dest.display()))
+}
+
+// ===========================================================================
+// Headless Web Fetch & Verified Download (`fetch_url`, `download_file`)
+// ===========================================================================
+
+fn strip_html_to_text(html: &str) -> String {
+    // Remove script, style, noscript, svg blocks case-insensitively
+    let mut s = html.to_string();
+    for tag in ["script", "style", "noscript", "svg"] {
+        let open = format!("<{tag}");
+        let close = format!("</{tag}>");
+        loop {
+            let lower = s.to_ascii_lowercase();
+            let Some(start) = lower.find(&open) else {
+                break;
+            };
+            if let Some(end_rel) = lower[start..].find(&close) {
+                let end = start + end_rel + close.len();
+                s.replace_range(start..end, " ");
+            } else {
+                s.truncate(start);
+                break;
+            }
+        }
+    }
+
+    // Replace block-level boundaries with newlines and strip remaining HTML tags
+    let mut out = String::with_capacity(s.len() / 2);
+    let mut in_tag = false;
+    let mut tag_buf = String::new();
+    for ch in s.chars() {
+        match ch {
+            '<' => {
+                in_tag = true;
+                tag_buf.clear();
+            }
+            '>' if in_tag => {
+                in_tag = false;
+                let t = tag_buf
+                    .trim_start_matches('/')
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(
+                    t.as_str(),
+                    "p" | "br" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                        | "section" | "article" | "blockquote" | "hr"
+                ) {
+                    out.push('\n');
+                } else {
+                    out.push(' ');
+                }
+            }
+            _ if in_tag => tag_buf.push(ch),
+            _ => out.push(ch),
+        }
+    }
+
+    // Decode common HTML entities
+    let decoded = out
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&mdash;", "—")
+        .replace("&ndash;", "–");
+
+    // Clean whitespace line-by-line
+    let mut lines: Vec<String> = Vec::new();
+    for line in decoded.lines() {
+        let compact = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !compact.is_empty() {
+            lines.push(compact);
+        }
+    }
+    lines.join("\n")
+}
+
+/// Fetch any webpage headlessly and return clean readable text (up to `max_chars`).
+pub async fn fetch_url(url: &str, max_chars: usize) -> Result<String, String> {
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("fetch_url requires an http:// or https:// URL".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let resp = client
+        .get(u)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching {u}: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status} fetching {u}"));
+    }
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let raw = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading body from {u}: {e}"))?;
+
+    let clean = if content_type.contains("text/plain") || content_type.contains("application/json")
+    {
+        raw
+    } else {
+        strip_html_to_text(&raw)
+    };
+
+    let limit = max_chars.clamp(400, 16_000);
+    let total_chars = clean.chars().count();
+    let clipped = if total_chars > limit {
+        let s: String = clean.chars().take(limit).collect();
+        format!("{s}\n... [truncated: showing {limit} of {total_chars} chars]")
+    } else {
+        clean
+    };
+    Ok(format!("[Fetched: {u} | {total_chars} chars]\n{clipped}"))
+}
+
+/// Download a file directly via HTTP(S) into Downloads (or specified path) and verify size.
+pub async fn download_file(url: &str, path: Option<&str>) -> Result<String, String> {
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("download_file requires an http:// or https:// URL".into());
+    }
+    let resolved = match path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => resolve_path(p, None)?,
+        None => {
+            let fname = u
+                .split('?')
+                .next()
+                .unwrap_or(u)
+                .rsplit('/')
+                .next()
+                .filter(|s| !s.is_empty() && s.len() < 120)
+                .unwrap_or("downloaded_file.bin");
+            let base = std::env::var("USERPROFILE")
+                .or_else(|_| std::env::var("HOME"))
+                .map(|h| PathBuf::from(h).join("Downloads"))
+                .unwrap_or_else(|_| default_output_dir());
+            base.join(fname)
+        }
+    };
+    ensure_parent_dir(&resolved)?;
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let resp = client
+        .get(u)
+        .send()
+        .await
+        .map_err(|e| format!("Download request failed: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status} downloading {u}"));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Download read error: {e}"))?;
+    fs::write(&resolved, &bytes)
+        .map_err(|e| format!("Failed saving {}: {e}", resolved.display()))?;
+
+    let sz = bytes.len();
+    let sz_str = if sz >= 1024 * 1024 {
+        format!("{:.2} MB", sz as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.1} KB", sz as f64 / 1024.0)
+    };
+    Ok(format!("Downloaded {sz_str} -> {}", resolved.display()))
+}
+
+// ===========================================================================
+// Pure-Rust Studio MIDI Generator (`create_midi` — SMF Format 1, 480 TPQN)
+// ===========================================================================
+
+fn parse_midi_pitch(val: &Value) -> Option<u8> {
+    if let Some(n) = val.as_u64() {
+        return Some(n.min(127) as u8);
+    }
+    let s = val.as_str()?.trim();
+    if let Ok(n) = s.parse::<u8>() {
+        return Some(n.min(127));
+    }
+    let bytes = s.as_bytes();
+    if bytes.len() < 2 {
+        return None;
+    }
+    let base: i32 = match (bytes[0] as char).to_ascii_uppercase() {
+        'C' => 0,
+        'D' => 2,
+        'E' => 4,
+        'F' => 5,
+        'G' => 7,
+        'A' => 9,
+        'B' => 11,
+        _ => return None,
+    };
+    let (acc, oct_idx) = match bytes[1] as char {
+        '#' => (1, 2),
+        'b' | 'B' => (-1, 2),
+        _ => (0, 1),
+    };
+    let octave: i32 = s.get(oct_idx..)?.parse().ok()?;
+    // Standard MIDI: C4 = 60, C-1 = 0
+    let midi = (octave + 1) * 12 + base + acc;
+    if (0..=127).contains(&midi) {
+        Some(midi as u8)
+    } else {
+        None
+    }
+}
+
+fn push_vlq(out: &mut Vec<u8>, mut value: u32) {
+    let mut buf = [0u8; 5];
+    let mut len = 0;
+    buf[len] = (value & 0x7F) as u8;
+    len += 1;
+    value >>= 7;
+    while value > 0 {
+        buf[len] = ((value & 0x7F) as u8) | 0x80;
+        len += 1;
+        value >>= 7;
+    }
+    for i in (0..len).rev() {
+        out.push(buf[i]);
+    }
+}
+
+fn make_midi_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + data.len());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(data);
+    out
+}
+
+/// Build a multi-track Standard MIDI File (`.mid`, SMF Format 1, 480 TPQN) ready for FL Studio / any DAW.
+///
+/// JSON `tracks` format:
+/// ```json
+/// [
+///   {
+///     "name": "808 Bass",
+///     "channel": 0,
+///     "program": 38,
+///     "loop_beats": 8.0,
+///     "total_beats": 70.0,
+///     "notes": [
+///       {"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 120},
+///       {"pitch": "G#1", "start": 2.5, "duration": 1.0, "velocity": 115}
+///     ]
+///   }
+/// ]
+/// ```
+pub fn create_midi(
+    path: &str,
+    bpm: f64,
+    tracks_val: &Value,
+    open_after: bool,
+) -> Result<String, String> {
+    let bpm = bpm.clamp(40.0, 260.0);
+    let tracks_arr = tracks_val
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .ok_or_else(|| "create_midi requires a non-empty `tracks` array".to_string())?;
+
+    let resolved = resolve_path(path, Some("mid"))?;
+    ensure_parent_dir(&resolved)?;
+
+    const TPQN: u16 = 480;
+    let mut chunks: Vec<Vec<u8>> = Vec::new();
+
+    // Track 0: Tempo + 4/4 Time Signature meta track
+    let mut t0 = Vec::new();
+    let us_per_beat = (60_000_000.0 / bpm).round() as u32;
+    // Delta 0: Set Tempo (FF 51 03 tt tt tt)
+    t0.extend_from_slice(&[
+        0x00,
+        0xFF,
+        0x51,
+        0x03,
+        ((us_per_beat >> 16) & 0xFF) as u8,
+        ((us_per_beat >> 8) & 0xFF) as u8,
+        (us_per_beat & 0xFF) as u8,
+    ]);
+    // Delta 0: Time Signature 4/4
+    t0.extend_from_slice(&[0x00, 0xFF, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08]);
+    // End of track
+    t0.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+    chunks.push(make_midi_chunk(b"MTrk", &t0));
+
+    let mut total_notes = 0usize;
+    let mut max_tick = 0u32;
+
+    for (t_idx, trk) in tracks_arr.iter().enumerate() {
+        let name = trk["name"]
+            .as_str()
+            .unwrap_or(if t_idx == 0 { "Track 1" } else { "Track" });
+        let channel = trk["channel"].as_u64().unwrap_or(t_idx as u64).min(15) as u8;
+        let program = trk.get("program").and_then(|v| v.as_u64()).map(|p| p.min(127) as u8);
+        let loop_beats = trk["loop_beats"].as_f64().unwrap_or(0.0);
+        let total_beats = trk["total_beats"].as_f64().unwrap_or(0.0);
+
+        let mut events: Vec<(u32, u8, Vec<u8>)> = Vec::new(); // (tick, sort_order, bytes)
+
+        if let Some(notes) = trk["notes"].as_array() {
+            let repetitions: Vec<f64> = if loop_beats > 0.0 && total_beats > loop_beats {
+                let mut offsets = Vec::new();
+                let mut off = 0.0;
+                while off < total_beats - 1e-6 {
+                    offsets.push(off);
+                    off += loop_beats;
+                }
+                offsets
+            } else {
+                vec![0.0]
+            };
+
+            for offset_beats in repetitions {
+                for n in notes {
+                    let Some(pitch) = parse_midi_pitch(&n["pitch"]) else {
+                        continue;
+                    };
+                    let start_b = n["start"].as_f64().unwrap_or(0.0) + offset_beats;
+                    if total_beats > 0.0 && start_b >= total_beats - 1e-6 {
+                        continue;
+                    }
+                    let mut dur_b = n["duration"].as_f64().unwrap_or(0.5).max(0.0625);
+                    if total_beats > 0.0 && start_b + dur_b > total_beats {
+                        dur_b = (total_beats - start_b).max(0.0625);
+                    }
+                    let vel = n["velocity"].as_u64().unwrap_or(105).clamp(1, 127) as u8;
+
+                    let on_tick = (start_b * TPQN as f64).round().max(0.0) as u32;
+                    let off_tick = ((start_b + dur_b) * TPQN as f64).round().max((on_tick + 1) as f64) as u32;
+                    max_tick = max_tick.max(off_tick);
+
+                    // Sort note-off (order 0) before note-on (order 1) at the same tick
+                    events.push((on_tick, 1, vec![0x90 | channel, pitch, vel]));
+                    events.push((off_tick, 0, vec![0x80 | channel, pitch, 0]));
+                    total_notes += 1;
+                }
+            }
+        }
+
+        events.sort_by_key(|e| (e.0, e.1));
+
+        let mut data = Vec::with_capacity(events.len() * 6 + 64);
+        // Track Name meta event
+        let name_bytes = name.as_bytes();
+        data.push(0x00);
+        data.push(0xFF);
+        data.push(0x03);
+        push_vlq(&mut data, name_bytes.len() as u32);
+        data.extend_from_slice(name_bytes);
+
+        // Optional GM Program Change
+        if let Some(prog) = program {
+            if channel != 9 {
+                data.extend_from_slice(&[0x00, 0xC0 | channel, prog]);
+            }
+        }
+
+        let mut last_tick = 0u32;
+        for (tick, _, bytes) in events {
+            let delta = tick.saturating_sub(last_tick);
+            push_vlq(&mut data, delta);
+            data.extend_from_slice(&bytes);
+            last_tick = tick;
+        }
+        // End of track
+        data.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+        chunks.push(make_midi_chunk(b"MTrk", &data));
+    }
+
+    // MThd header (Format 1, num_tracks, 480 TPQN)
+    let num_tracks = chunks.len() as u16;
+    let mut header = Vec::with_capacity(6);
+    header.extend_from_slice(&1u16.to_be_bytes());
+    header.extend_from_slice(&num_tracks.to_be_bytes());
+    header.extend_from_slice(&TPQN.to_be_bytes());
+
+    let mut file_bytes = make_midi_chunk(b"MThd", &header);
+    for c in chunks {
+        file_bytes.extend_from_slice(&c);
+    }
+    fs::write(&resolved, &file_bytes)
+        .map_err(|e| format!("Failed writing MIDI {}: {e}", resolved.display()))?;
+
+    let duration_secs = (max_tick as f64 / TPQN as f64) * (60.0 / bpm);
+    let mut summary = format!(
+        "Created MIDI: {} ({} tracks, {} notes, {:.0} BPM, {:.1}s, {} bytes)",
+        resolved.display(),
+        tracks_arr.len(),
+        total_notes,
+        bpm,
+        duration_secs,
+        file_bytes.len()
+    );
+    if open_after {
+        if let Err(e) = open_file(&resolved.to_string_lossy()) {
+            summary.push_str(&format!(" [warning: open failed: {e}]"));
+        } else {
+            summary.push_str(" [opened in default app]");
+        }
+    }
+    Ok(summary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use serde_json::json;
 
     #[test]
     fn test_native_file_docx_and_pdf_tools() {
@@ -1434,9 +2335,11 @@ mod tests {
         let md_path = tmp.join("book_draft.md");
         let docx_path = tmp.join("book_final.docx");
         let pdf_path = tmp.join("book_final.pdf");
+        let midi_path = tmp.join("hard_808_test.mid");
         let _ = fs::remove_file(&md_path);
         let _ = fs::remove_file(&docx_path);
         let _ = fs::remove_file(&pdf_path);
+        let _ = fs::remove_file(&midi_path);
 
         // 1. write_file (create + append)
         let r1 = write_file(
@@ -1455,12 +2358,14 @@ mod tests {
         .expect("write_file append failed");
         assert!(r2.contains("Appended"));
 
-        // 2. read_file
+        // 2. read_file & list_dir
         let read_back = read_file(&md_path.to_string_lossy(), 4000).expect("read_file failed");
         assert!(read_back.contains("Chapter 1: Overview"));
         assert!(read_back.contains("Chapter 2: Data Table"));
+        let dir_listing = list_dir(Some(&tmp.to_string_lossy()), 50).expect("list_dir failed");
+        assert!(dir_listing.contains("book_draft.md"));
 
-        // 3. create_docx from source_md
+        // 3. create_docx from source_md & unzip_file check
         let docx_res = create_docx(DocOptions {
             path: &docx_path.to_string_lossy(),
             title: Some("AI & The Future of Work"),
@@ -1475,15 +2380,14 @@ mod tests {
         println!("DOCX test -> {docx_res}");
         assert!(docx_path.is_file());
 
-        // Verify valid OOXML ZIP contents
-        let f = File::open(&docx_path).unwrap();
-        let mut archive = zip::ZipArchive::new(f).unwrap();
-        let mut doc_xml = String::new();
-        archive
-            .by_name("word/document.xml")
-            .expect("missing word/document.xml")
-            .read_to_string(&mut doc_xml)
-            .unwrap();
+        let unzip_dir = tmp.join("unzipped_docx");
+        let uz = unzip_file(
+            &docx_path.to_string_lossy(),
+            Some(&unzip_dir.to_string_lossy()),
+        )
+        .expect("unzip_file failed");
+        assert!(uz.contains("Extracted 5 files"));
+        let doc_xml = fs::read_to_string(unzip_dir.join("word").join("document.xml")).unwrap();
         assert!(doc_xml.contains("AI &amp; The Future of Work"));
         assert!(doc_xml.contains("<w:pageBreakBefore/>"));
         assert!(doc_xml.contains("<w:tbl>"));
@@ -1505,6 +2409,50 @@ mod tests {
         let pdf_bytes = fs::read(&pdf_path).unwrap();
         assert!(pdf_bytes.starts_with(b"%PDF-"));
         assert!(pdf_bytes.len() > 2000);
+
+        // 5. create_midi (30-second 140 BPM multi-track hard 808 trap beat)
+        let tracks = json!([
+            {
+                "name": "808 Bass",
+                "channel": 0,
+                "program": 38,
+                "loop_beats": 8.0,
+                "total_beats": 70.0,
+                "notes": [
+                    {"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 124},
+                    {"pitch": "C2", "start": 2.5, "duration": 1.0, "velocity": 118},
+                    {"pitch": "G#1", "start": 4.0, "duration": 2.0, "velocity": 122},
+                    {"pitch": "G1", "start": 6.5, "duration": 1.5, "velocity": 120}
+                ]
+            },
+            {
+                "name": "Trap Drums",
+                "channel": 9,
+                "loop_beats": 4.0,
+                "total_beats": 70.0,
+                "notes": [
+                    {"pitch": 36, "start": 0.0, "duration": 0.25, "velocity": 127},
+                    {"pitch": 39, "start": 2.0, "duration": 0.25, "velocity": 120},
+                    {"pitch": 42, "start": 0.0, "duration": 0.2, "velocity": 95},
+                    {"pitch": 42, "start": 0.5, "duration": 0.2, "velocity": 85},
+                    {"pitch": 42, "start": 1.0, "duration": 0.2, "velocity": 95},
+                    {"pitch": 42, "start": 1.5, "duration": 0.2, "velocity": 85}
+                ]
+            }
+        ]);
+        let midi_res = create_midi(&midi_path.to_string_lossy(), 140.0, &tracks, false)
+            .expect("create_midi failed");
+        println!("MIDI test -> {midi_res}");
+        let midi_bytes = fs::read(&midi_path).unwrap();
+        assert!(midi_bytes.starts_with(b"MThd"));
+        assert!(midi_res.contains("30.0s"));
+
+        // 6. list_windows & run_command + safety blocklist
+        let wins = list_windows().expect("list_windows failed");
+        assert!(wins.contains("[Open Windows"));
+        let cmd_out = run_command("Write-Output 'PHANTOM_OK'", None, 10).expect("run_command failed");
+        assert!(cmd_out.contains("PHANTOM_OK"));
+        assert!(run_command("format c: /q", None, 5).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

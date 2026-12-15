@@ -28,35 +28,55 @@ Respond with ONE valid JSON object (no markdown, no extra text) choosing the sin
 
 Actions:
 1. {"thought": "...", "action": "click", "id": 14, "modifiers": ["ctrl"]}
-   ("id" preferred, or "x"/"y" physical coords; "modifiers" optional: ctrl/shift/alt for Ctrl+Click etc.)
-2. {"thought": "...", "action": "double_click", "id": 14}
-3. {"thought": "...", "action": "triple_click", "id": 14}
-4. {"thought": "...", "action": "right_click", "id": 14}
-5. {"thought": "...", "action": "middle_click", "id": 14}
-6. {"thought": "...", "action": "hover", "id": 14}  (or "x", "y" — reveals hover menus/tooltips)
+   (PREFER "id" from the element list! If clicking an unboxed point, use normalized 0..1000 screen coords "nx"/"ny" using the blue 100..900 edge ruler & each element's @(nx,ny) anchor — works on ANY screen resolution! "modifiers" optional: ctrl/shift/alt.)
+2. {"thought": "...", "action": "double_click", "id": 14}  (or "nx"/"ny")
+3. {"thought": "...", "action": "triple_click", "id": 14}  (or "nx"/"ny")
+4. {"thought": "...", "action": "right_click", "id": 14}   (or "nx"/"ny")
+5. {"thought": "...", "action": "middle_click", "id": 14}  (or "nx"/"ny")
+6. {"thought": "...", "action": "hover", "id": 14}         (or "nx"/"ny" — reveals hover menus/tooltips)
 7. {"thought": "...", "action": "drag", "from_id": 10, "to_id": 25, "button": "left", "modifiers": []}
-   (Also supports "from_x"/"from_y" and "to_x"/"to_y" — for sliders, scrollbars, drag-and-drop, selecting text, canvas drawing, knobs.)
+   (Also supports normalized "from_nx"/"from_ny" -> "to_nx"/"to_ny" on 0..1000 grid — for sliders, scrollbars, drag-and-drop, selecting text, canvas/DAW drawing, knobs.)
 8. {"thought": "...", "action": "type_text", "text": "hello", "id": 37, "press_enter": true, "clear": false}
    ("id" optional: clicks target, types/pastes text, optionally presses Enter; set "clear": true to select-all first; single-line Address/Search bars auto-clear, multi-line editors like Word/Notepad NEVER auto-clear!)
 9. {"thought": "...", "action": "press_key", "combo": "ctrl+t", "repeat": 1}
    ("repeat" optional, e.g. repeat 3 for pagedown/backspace.)
 10. {"thought": "...", "action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
-    (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"x"/"y" optional.)
-11. {"thought": "...", "action": "read_page"}
-    (Extracts all readable text from the current webpage/document into your next prompt so you can gather full facts and save them into memory!)
-12. {"thought": "...", "action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
+    (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"nx"/"ny" optional.)
+11. {"thought": "...", "action": "batch", "steps": [{"action": "click", "nx": 465, "ny": 192}, {"action": "press_key", "combo": "space"}]}
+    (Multi-action macro! Executes up to 25 rapid clicks/keys/drags/types/waits in ONE turn — ideal for toggling multiple sequencer buttons, filling multi-field forms, or chaining shortcuts!)
+12. {"thought": "...", "action": "read_page"}
+    (Extracts all readable text from the current browser/app document into your next prompt — does NOT work on graphics-only DAWs; you already see the live annotated screenshot every step!)
+13. {"thought": "...", "action": "list_windows"}
+    (Lists all currently open desktop windows with titles, exe names, and active/minimized states.)
+14. {"thought": "...", "action": "focus_window", "query": "FL Studio"}
+    (Instantly restores & focuses any open app window matching title/exe — far faster and more reliable than hunting taskbar icons!)
+15. {"thought": "...", "action": "launch_app", "target": "notepad", "args": ""}
+    (Launches any installed app, executable, URL, or file via the OS shell.)
+16. {"thought": "...", "action": "run_command", "command": "Get-ChildItem Desktop", "cwd": "", "timeout_secs": 20}
+    (Executes a PowerShell/shell command with safety guardrails & captures stdout/stderr into your next prompt — use for automation scripts, git, python, ffmpeg, system inspection, or batch file work!)
+17. {"thought": "...", "action": "fetch_url", "url": "https://example.com", "max_chars": 6000}
+    (Headless instant web reader! Fetches any webpage directly and returns clean text in <1s — much faster than clicking through Chrome tabs when researching!)
+18. {"thought": "...", "action": "download_file", "url": "https://.../file.zip", "path": ""}
+    (Downloads a direct URL straight into Downloads or `path` and verifies file size.)
+19. {"thought": "...", "action": "list_dir", "path": "Desktop/PhantomOutput", "max_entries": 80}
+    (Lists folders and files with sizes in any directory.)
+20. {"thought": "...", "action": "unzip_file", "zip_path": "Downloads/pack.zip", "dest_dir": ""}
+    (Extracts a `.zip` archive cleanly.)
+21. {"thought": "...", "action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
     (Native file tool! Writes or appends UTF-8 text to `.md`, `.txt`, `.html`, `.csv`, `.json`, etc. Relative paths save cleanly to `Desktop\PhantomOutput\`; returns exact word count & estimated pages.)
-13. {"thought": "...", "action": "read_file", "path": "book_draft.md", "max_chars": 4000}
+22. {"thought": "...", "action": "read_file", "path": "book_draft.md", "max_chars": 4000}
     (Reads a local file's contents into your next prompt so you can review drafts or inspect data.)
-14. {"thought": "...", "action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+23. {"thought": "...", "action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
     (Native Microsoft Word `.docx` generator! Builds a cleanly styled Word document with cover page, Heading 1-4, bold/italic, bullets, numbered lists, callout blockquotes, code blocks, styled tables, and chapter page breaks. Use `source_md` to compile a multi-chapter `.md` file OR pass `markdown` inline; set `open_after: true` to open it in Word automatically!)
-15. {"thought": "...", "action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+24. {"thought": "...", "action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
     (Native styled `.pdf` generator! Renders Markdown or `source_md` into a publication-grade PDF with cover page, margins, headings, tables, and page breaks.)
-16. {"thought": "...", "action": "open_file", "path": "AI_Book.docx"}
+25. {"thought": "...", "action": "create_midi", "path": "hard_808_beat.mid", "bpm": 140, "open_after": false, "tracks": [{"name": "808 Bass", "channel": 0, "program": 38, "loop_beats": 8, "total_beats": 70, "notes": [{"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 124}]}, {"name": "Drums", "channel": 9, "loop_beats": 4, "total_beats": 70, "notes": [{"pitch": 36, "start": 0.0, "duration": 0.25, "velocity": 127}, {"pitch": 39, "start": 2.0, "duration": 0.25, "velocity": 120}, {"pitch": 42, "start": 0.0, "duration": 0.2, "velocity": 95}]}]}
+    (Native studio MIDI `.mid` generator! Creates full multi-track beats/melodies of exact duration (`total_beats = seconds * bpm / 60`) in ONE step! Supports note names like `"C2"`, `"F#1"`, `"A#4"` OR GM drum MIDI numbers on channel 9: 36=Kick, 38=Snare, 39=Clap, 42=Closed HiHat, 46=Open HiHat; `loop_beats` + `total_beats` tiles patterns cleanly to any length!)
+26. {"thought": "...", "action": "open_file", "path": "AI_Book.docx"}
     (Opens any local file in its default Windows application.)
-17. {"thought": "...", "action": "wait", "seconds": 3.0}
-18. {"thought": "...", "action": "done", "summary": "Short summary of what was completed."}
-19. {"thought": "...", "action": "fail", "reason": "Why the task cannot be completed."}
+27. {"thought": "...", "action": "wait", "seconds": 3.0}
+28. {"thought": "...", "action": "done", "summary": "Short summary of what was completed."}
+29. {"thought": "...", "action": "fail", "reason": "Why the task cannot be completed."}
 
 Long-Task Memory (OPTIONAL field on ANY action JSON):
 You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (to lay out your plan), whenever you gather research facts from a webpage, or whenever you finish a milestone, attach a `"memory"` object to your action JSON:
@@ -79,18 +99,18 @@ Core Guidelines:
 - Strict Goal & Download Verification:
   - Clicking a button NEVER by itself means the task is finished — verify the real outcome on a subsequent observation!
   - For downloads: after clicking the final download button, wait 2-3s for a Save As / Download Manager dialog (like IDM) or browser download popup to appear. If a Save / Start Download dialog appears, click Save / Start Download first! Do NOT return `"done"` until the download dialog has appeared/started OR a new active/completed file is verified in `Downloads folder`!
+- Normalized 0..1000 Screen Coordinates:
+  - Every UI element shows its normalized center `@(nx,ny)` on a 0..1000 screen scale (0,0 = top-left of monitor; 1000,1000 = bottom-right), and the screenshot has blue 100..900 edge rulers.
+  - Always click by `"id"` when a box exists! When targeting an unboxed spot next to an element, calculate `"nx"`/`"ny"` directly from that neighbor's `@(nx,ny)` and the edge rulers — NEVER guess random raw pixel numbers!
+- Music / FL Studio / DAW Workflow:
+  - To make a beat, melody, or full multi-track song (e.g. a 30-second hard 808 beat): FIRST generate a rich multi-track `.mid` file with `create_midi` (set exact `bpm` and `total_beats = seconds * bpm / 60`, with 808 Bass + Kick + Clap/Snare + rolling Hi-Hats + dark melody tracks!). THEN `focus_window("FL Studio")` (or click taskbar if not open), press `shift+ctrl+m` or File -> Import -> MIDI file to import the `.mid` file cleanly into FL Studio's channels & Piano Roll, and press `space` to verify playback!
 - Document & Book Creation (PREFER NATIVE TOOLS!):
   - Whenever the goal asks to create a Word document (`.docx`), PDF (`.pdf`), Markdown (`.md`), report, essay, or multi-page book (e.g. 25–150 pages): DO NOT manually click around Microsoft Word typing/pasting page by page!
-  - Instead: (1) Do all web research in Chrome first using `read_page` and Task Memory; (2) Write your manuscript cleanly section-by-section / chapter-by-chapter to a `.md` file using `write_file` (`append: false` for Chapter 1, then `append: true` for each following chapter, checking the returned word count & estimated pages until you hit the target length); (3) Compile it into a styled `.docx` or `.pdf` with `create_docx` or `create_pdf` (`source_md: "<your.md>"`, `open_after: true`) so it opens finished in Microsoft Word / PDF viewer!
-- Browser Tabs — Stay in YOUR Tab:
-  - Always open a fresh tab (`ctrl+t`) when using an already-open browser. NEVER click into or hijack any of the user's pre-existing tabs — even if you spot a tab with the same website already open! Once you type a URL in your new tab and press Enter, wait in YOUR tab for it to load.
-- Typing & Forms:
-  - Prefer ONE atomic `type_text` with `"id"` and `"press_enter": true` instead of separate click + type + enter steps.
-  - NEVER click the same Edit / Address bar twice in a row.
+  - Instead: (1) Gather facts fast using `fetch_url` (or Chrome + `read_page` if JS-rendered) and save key facts into Task Memory; (2) Write your manuscript cleanly chapter-by-chapter to a `.md` file using `write_file` (`append: false` for Chapter 1, then `append: true` for each following chapter, checking the returned word count & estimated pages until you hit the target length); (3) Compile it into a styled `.docx` or `.pdf` with `create_docx` or `create_pdf` (`source_md: "<your.md>"`, `open_after: true`) so it opens finished in Microsoft Word / PDF viewer!
 - Opening/Switching Apps:
   1. Check if the target app is already the active window.
-  2. Next check `[Taskbar]` buttons and click the app's taskbar button directly.
-  3. Only fall back to Start menu or `win+r` if NOT open and NOT on the taskbar.
+  2. Use `focus_window` with the app name (e.g. `"FL Studio"`, `"Chrome"`, `"Word"`) to bring any running window straight to the foreground in 1 step!
+  3. If `focus_window` reports it isn't open, click its `[Taskbar]` button or call `launch_app`.
 - Elevated Apps: if warned the active window is ELEVATED (Admin) while Phantom is NOT Admin, return `"fail"` explaining the user should click 'Run as Admin' in Phantom's title bar.
 - NEVER repeat the same action when the screen didn't change; try another control, `wait`, `scroll`, or shortcut."##;
 
@@ -399,17 +419,20 @@ impl LlmClient {
         let mut payload = json!({
             "model": self.config.model,
             "messages": messages,
-            "max_tokens": 640,
+            "max_tokens": 1400,
             "temperature": 0.0
         });
         if json_mode {
             payload["response_format"] = json!({"type": "json_object"});
         }
 
-        // Resilient retry loop for multi-hour tasks (transient 429/5xx/network hiccups).
+        let expecting_vision = has_image_content(&messages) && self.config.wants_vision();
+
+        // Resilient retry loop for multi-hour tasks (transient 429/5xx/network hiccups
+        // + blind-model silent proxy-fallback detection when vision was requested).
         let mut last_err = String::new();
-        let mut body_text = String::new();
-        let mut got_ok = false;
+        let mut best_result: Option<(String, String, TokenUsage)> = None;
+        let mut blind_retries = 0u32;
 
         for attempt in 0..4u32 {
             if hands::is_aborted() {
@@ -428,9 +451,46 @@ impl LlmClient {
                     let status = resp.status();
                     let text = resp.text().await.map_err(|e| format!("Read error: {e}"))?;
                     if status.is_success() {
-                        body_text = text;
-                        got_ok = true;
-                        break;
+                        let parsed: Value = serde_json::from_str(&text)
+                            .map_err(|e| format!("Invalid API JSON: {e}"))?;
+                        let content = parsed["choices"][0]["message"]["content"]
+                            .as_str()
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let used = parsed["model"]
+                            .as_str()
+                            .unwrap_or(&self.config.model)
+                            .to_string();
+                        let usage = TokenUsage {
+                            prompt_tokens: parsed["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+                            completion_tokens: parsed["usage"]["completion_tokens"]
+                                .as_u64()
+                                .unwrap_or(0),
+                            total_tokens: parsed["usage"]["total_tokens"].as_u64().unwrap_or(0),
+                        };
+                        if content.is_empty() {
+                            last_err = format!("Empty model response: {text}");
+                            continue;
+                        }
+                        // Guard: if a proxy silently downgraded a vision request to a known
+                        // text-only model (e.g. openai/gpt-oss-120b), retry up to 2x to regain vision!
+                        if expecting_vision
+                            && is_known_text_only_model(&used)
+                            && blind_retries < 2
+                        {
+                            blind_retries += 1;
+                            best_result = Some((content, used, usage));
+                            let end = Instant::now() + Duration::from_millis(850);
+                            while Instant::now() < end {
+                                if hands::is_aborted() {
+                                    return Err(HandsError::Aborted.to_string());
+                                }
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                            continue;
+                        }
+                        return Ok((content, used, usage));
                     }
                     let code = status.as_u16();
                     let lower = text.to_ascii_lowercase();
@@ -477,36 +537,28 @@ impl LlmClient {
             }
         }
 
-        if !got_ok {
-            return Err(last_err);
+        if let Some(res) = best_result {
+            return Ok(res);
         }
-
-        let parsed: Value =
-            serde_json::from_str(&body_text).map_err(|e| format!("Invalid API JSON: {e}"))?;
-        let content = parsed["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let used = parsed["model"]
-            .as_str()
-            .unwrap_or(&self.config.model)
-            .to_string();
-        let usage = TokenUsage {
-            prompt_tokens: parsed["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
-            completion_tokens: parsed["usage"]["completion_tokens"].as_u64().unwrap_or(0),
-            total_tokens: parsed["usage"]["total_tokens"].as_u64().unwrap_or(0),
-        };
-
-        if content.is_empty() {
-            return Err(format!("Empty model response: {body_text}"));
-        }
-        Ok((content, used, usage))
+        Err(last_err)
     }
 
     pub fn use_vision(&self) -> bool {
         self.vision_supported && self.config.wants_vision()
     }
+}
+
+fn is_known_text_only_model(model_id: &str) -> bool {
+    let m = model_id.to_ascii_lowercase();
+    m.contains("gpt-oss")
+        || m.contains("llama-3.3")
+        || m.contains("llama-3.2-1b")
+        || m.contains("llama-3.2-3b")
+        || m.contains("mistral-small")
+        || m.contains("qwen3-14b")
+        || m.contains("qwen3-4b")
+        || m.contains("qwen3-1.7b")
+        || m.contains("qwen3-0.6b")
 }
 
 fn has_image_content(messages: &[Value]) -> bool {
@@ -853,10 +905,10 @@ fn is_low_value_tray_item(name: &str, goal_lower: &str) -> bool {
         || n == "no unread messages"
 }
 
-fn format_compact_element(el: &eyes::UIElement) -> String {
+fn format_compact_element(el: &eyes::UIElement, mon: &capture::MonitorInfo) -> String {
     let clean = el.name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let truncated = if clean.chars().count() > 54 {
-        let s: String = clean.chars().take(52).collect();
+    let truncated = if clean.chars().count() > 50 {
+        let s: String = clean.chars().take(48).collect();
         format!("{s}…")
     } else {
         clean
@@ -868,7 +920,14 @@ fn format_compact_element(el: &eyes::UIElement) -> String {
         "ocr" => " [OCR]",
         _ => "",
     };
-    format!("{}:{} \"{}\"{}", el.id, el.kind, truncated, tag)
+    let (cx, cy) = el.center();
+    let nx = (((cx - mon.left) as f64 / mon.width.max(1) as f64) * 1000.0)
+        .round()
+        .clamp(0.0, 1000.0) as i32;
+    let ny = (((cy - mon.top) as f64 / mon.height.max(1) as f64) * 1000.0)
+        .round()
+        .clamp(0.0, 1000.0) as i32;
+    format!("{}:{} \"{}\" @({nx},{ny}){tag}", el.id, el.kind, truncated)
 }
 
 fn build_user_prompt(
@@ -894,7 +953,7 @@ fn build_user_prompt(
         if el.source == "taskbar" && is_low_value_tray_item(&el.name, &goal_lower) {
             continue;
         }
-        lines.push(format_compact_element(el));
+        lines.push(format_compact_element(el, &s.monitor));
     }
 
     let shown = if lines.len() > max_elements {
@@ -940,7 +999,7 @@ fn build_user_prompt(
         format!("\nLearned Playbook (app-scoped):\n{playbook_tips}\n")
     };
     let page_text_block = match last_read_text {
-        Some(t) if !t.trim().is_empty() => format!("\nExtracted page text:\n{t}\n"),
+        Some(t) if !t.trim().is_empty() => format!("\nTool / Page output:\n{t}\n"),
         _ => String::new(),
     };
 
@@ -993,6 +1052,12 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
                 }
                 return format!("{verb} #{id}");
             }
+            if let (Some(nx), Some(ny)) = (
+                action.get("nx").and_then(|v| v.as_f64()),
+                action.get("ny").and_then(|v| v.as_f64()),
+            ) {
+                return format!("{verb} @({:.0}, {:.0})", nx, ny);
+            }
             format!(
                 "{verb} ({}, {})",
                 action["x"].as_i64().unwrap_or(0),
@@ -1004,6 +1069,13 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
                 .get("from_id")
                 .and_then(|v| v.as_u64())
                 .map(|id| format!("#{id}"))
+                .or_else(|| {
+                    Some(format!(
+                        "@({:.0},{:.0})",
+                        action.get("from_nx")?.as_f64()?,
+                        action.get("from_ny")?.as_f64()?
+                    ))
+                })
                 .unwrap_or_else(|| {
                     format!(
                         "({}, {})",
@@ -1015,6 +1087,13 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
                 .get("to_id")
                 .and_then(|v| v.as_u64())
                 .map(|id| format!("#{id}"))
+                .or_else(|| {
+                    Some(format!(
+                        "@({:.0},{:.0})",
+                        action.get("to_nx")?.as_f64()?,
+                        action.get("to_ny")?.as_f64()?
+                    ))
+                })
                 .unwrap_or_else(|| {
                     format!(
                         "({}, {})",
@@ -1061,7 +1140,38 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
                 "Scrolling down".into()
             }
         }
+        "batch" => {
+            let n = action["steps"].as_array().map(|a| a.len()).unwrap_or(0);
+            format!("Running batch ({n} actions)")
+        }
         "read_page" => "Reading page text...".into(),
+        "list_windows" => "Listing open windows...".into(),
+        "focus_window" => format!(
+            "Focusing window {:?}",
+            action["query"].as_str().unwrap_or("")
+        ),
+        "launch_app" => format!(
+            "Launching {:?}",
+            action["target"].as_str().unwrap_or("")
+        ),
+        "run_command" => {
+            let cmd = action["command"].as_str().unwrap_or("");
+            let short: String = cmd.chars().take(52).collect();
+            format!("Running command {short:?}")
+        }
+        "fetch_url" => format!("Fetching URL {:?}", action["url"].as_str().unwrap_or("")),
+        "download_file" => format!(
+            "Downloading {:?}",
+            action["url"].as_str().unwrap_or("")
+        ),
+        "list_dir" => format!(
+            "Listing directory {:?}",
+            action["path"].as_str().unwrap_or("PhantomOutput")
+        ),
+        "unzip_file" => format!(
+            "Extracting ZIP {:?}",
+            action["zip_path"].as_str().unwrap_or("")
+        ),
         "write_file" => {
             let p = action["path"].as_str().unwrap_or("file");
             let verb = if action["append"].as_bool().unwrap_or(false) {
@@ -1074,6 +1184,7 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
         "read_file" => format!("Reading file {:?}", action["path"].as_str().unwrap_or("")),
         "create_docx" => format!("Creating Word DOCX {:?}", action["path"].as_str().unwrap_or("")),
         "create_pdf" => format!("Creating PDF {:?}", action["path"].as_str().unwrap_or("")),
+        "create_midi" => format!("Creating MIDI {:?}", action["path"].as_str().unwrap_or("")),
         "open_file" => format!("Opening file {:?}", action["path"].as_str().unwrap_or("")),
         "wait" => format!("Waiting {:.1}s...", action["seconds"].as_f64().unwrap_or(1.0)),
         _ => kind,
@@ -1097,6 +1208,8 @@ fn resolve_point_fields(
     action: &Value,
     obs: &Observation,
     id_key: &str,
+    nx_key: &str,
+    ny_key: &str,
     x_key: &str,
     y_key: &str,
 ) -> Result<Option<(i32, i32)>, String> {
@@ -1105,6 +1218,18 @@ fn resolve_point_fields(
             .get_element(id as usize)
             .ok_or_else(|| format!("Element id {id} not found in active observation"))?;
         return Ok(Some(el.center()));
+    }
+    // Resolution-independent normalized 0..1000 monitor coordinates (works on any display/DPI/offset).
+    if let (Some(nx), Some(ny)) = (
+        action.get(nx_key).and_then(|v| v.as_f64()),
+        action.get(ny_key).and_then(|v| v.as_f64()),
+    ) {
+        let mon = &obs.summary.monitor;
+        let px = mon.left
+            + ((nx.clamp(0.0, 1000.0) / 1000.0) * mon.width.max(1) as f64).round() as i32;
+        let py = mon.top
+            + ((ny.clamp(0.0, 1000.0) / 1000.0) * mon.height.max(1) as f64).round() as i32;
+        return Ok(Some((px, py)));
     }
     if let (Some(x), Some(y)) = (
         action.get(x_key).and_then(|v| v.as_f64()),
@@ -1116,7 +1241,7 @@ fn resolve_point_fields(
 }
 
 fn resolve_target(action: &Value, obs: &Observation) -> Result<Option<(i32, i32)>, String> {
-    resolve_point_fields(action, obs, "id", "x", "y")
+    resolve_point_fields(action, obs, "id", "nx", "ny", "x", "y")
 }
 
 fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<HandsError, String>> {
@@ -1178,15 +1303,28 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             Ok(format!("hover({x}, {y})"))
         }
         "drag" => {
-            let Some((fx, fy)) =
-                resolve_point_fields(action, obs, "from_id", "from_x", "from_y").map_err(Err)?
+            let Some((fx, fy)) = resolve_point_fields(
+                action,
+                obs,
+                "from_id",
+                "from_nx",
+                "from_ny",
+                "from_x",
+                "from_y",
+            )
+            .map_err(Err)?
             else {
-                return Err(Err("drag requires from_id or from_x/from_y".into()));
+                return Err(Err(
+                    "drag requires from_id, from_nx/from_ny, or from_x/from_y".into(),
+                ));
             };
             let Some((tx, ty)) =
-                resolve_point_fields(action, obs, "to_id", "to_x", "to_y").map_err(Err)?
+                resolve_point_fields(action, obs, "to_id", "to_nx", "to_ny", "to_x", "to_y")
+                    .map_err(Err)?
             else {
-                return Err(Err("drag requires to_id or to_x/to_y".into()));
+                return Err(Err(
+                    "drag requires to_id, to_nx/to_ny, or to_x/to_y".into(),
+                ));
             };
             let btn = action["button"].as_str().unwrap_or("left");
             hands::drag(fx, fy, tx, ty, btn, &mods, None).or_else(map_h)?;
@@ -1272,7 +1410,45 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             hands::sleep_abortable(Duration::from_millis(240)).or_else(map_h)?;
             Ok(format!("scroll(v={final_v}, h={h_clicks})"))
         }
+        "batch" => {
+            let Some(steps) = action["steps"].as_array() else {
+                return Err(Err("batch requires a `steps` array of sub-actions".into()));
+            };
+            if steps.is_empty() {
+                return Err(Err("batch `steps` array cannot be empty".into()));
+            }
+            let mut ran = 0usize;
+            for sub in steps.iter().take(25) {
+                let sub_kind = sub["action"].as_str().unwrap_or("").to_ascii_lowercase();
+                if sub_kind == "batch" {
+                    return Err(Err("Nested batch actions are not allowed".into()));
+                }
+                execute_action(sub, obs)?;
+                ran += 1;
+                hands::sleep_abortable(Duration::from_millis(45)).or_else(map_h)?;
+            }
+            Ok(format!("batch({ran} actions)"))
+        }
         "read_page" => Ok("read_page".into()),
+        "list_windows" => tools::list_windows().map_err(Err),
+        "focus_window" => {
+            let q = action["query"].as_str().unwrap_or("");
+            tools::focus_window(q).map_err(Err)
+        }
+        "launch_app" => {
+            let t = action["target"].as_str().unwrap_or("");
+            let a = action["args"].as_str();
+            tools::launch_app(t, a).map_err(Err)
+        }
+        "run_command" => Ok("run_command".into()),
+        "fetch_url" => Ok("fetch_url".into()),
+        "download_file" => Ok("download_file".into()),
+        "list_dir" => Ok("list_dir".into()),
+        "unzip_file" => {
+            let zp = action["zip_path"].as_str().unwrap_or("");
+            let dest = action["dest_dir"].as_str();
+            tools::unzip_file(zp, dest).map_err(Err)
+        }
         "write_file" => {
             let path = action["path"].as_str().unwrap_or("");
             let content = action["content"].as_str().unwrap_or("");
@@ -1305,6 +1481,12 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
                 open_after: action["open_after"].as_bool().unwrap_or(false),
             };
             tools::create_pdf(opts).map_err(Err)
+        }
+        "create_midi" => {
+            let path = action["path"].as_str().unwrap_or("beat.mid");
+            let bpm = action["bpm"].as_f64().unwrap_or(140.0);
+            let open_after = action["open_after"].as_bool().unwrap_or(false);
+            tools::create_midi(path, bpm, &action["tracks"], open_after).map_err(Err)
         }
         "open_file" => {
             let path = action["path"].as_str().unwrap_or("");
@@ -1876,6 +2058,67 @@ where
                 }
                 Err(e) => Err(Err(e)),
             }
+        } else if kind == "list_windows" {
+            let res = tokio::task::spawn_blocking(tools::list_windows)
+                .await
+                .map_err(|e| format!("list_windows join error: {e}"))?;
+            match res {
+                Ok(text) => {
+                    let char_len = text.chars().count();
+                    last_read_text = Some(text);
+                    Ok(format!("list_windows({char_len} chars)"))
+                }
+                Err(e) => Err(Err(e)),
+            }
+        } else if kind == "list_dir" {
+            let p = action["path"].as_str().map(str::to_string);
+            let max_e = action["max_entries"].as_u64().unwrap_or(80) as usize;
+            let res = tokio::task::spawn_blocking(move || tools::list_dir(p.as_deref(), max_e))
+                .await
+                .map_err(|e| format!("list_dir join error: {e}"))?;
+            match res {
+                Ok(text) => {
+                    let char_len = text.chars().count();
+                    last_read_text = Some(text);
+                    Ok(format!("list_dir({char_len} chars)"))
+                }
+                Err(e) => Err(Err(e)),
+            }
+        } else if kind == "run_command" {
+            let cmd = action["command"].as_str().unwrap_or("").to_string();
+            let cwd = action["cwd"].as_str().map(str::to_string);
+            let timeout = action["timeout_secs"].as_u64().unwrap_or(20);
+            let res = tokio::task::spawn_blocking(move || {
+                tools::run_command(&cmd, cwd.as_deref(), timeout)
+            })
+            .await
+            .map_err(|e| format!("run_command join error: {e}"))?;
+            match res {
+                Ok(text) => {
+                    let char_len = text.chars().count();
+                    last_read_text = Some(text);
+                    Ok(format!("run_command({char_len} chars)"))
+                }
+                Err(e) => Err(Err(e)),
+            }
+        } else if kind == "fetch_url" {
+            let u = action["url"].as_str().unwrap_or("").to_string();
+            let max_c = action["max_chars"].as_u64().unwrap_or(6000) as usize;
+            match tools::fetch_url(&u, max_c).await {
+                Ok(text) => {
+                    let char_len = text.chars().count();
+                    last_read_text = Some(text);
+                    Ok(format!("fetch_url({char_len} chars)"))
+                }
+                Err(e) => Err(Err(e)),
+            }
+        } else if kind == "download_file" {
+            let u = action["url"].as_str().unwrap_or("").to_string();
+            let p = action["path"].as_str().map(str::to_string);
+            match tools::download_file(&u, p.as_deref()).await {
+                Ok(summary) => Ok(summary),
+                Err(e) => Err(Err(e)),
+            }
         } else {
             let action_clone = action.clone();
             let obs_clone = obs.clone();
@@ -2030,4 +2273,72 @@ where
         ..Default::default()
     });
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dummy_obs(left: i32, top: i32, width: i32, height: i32) -> Observation {
+        Observation {
+            summary: ObservationSummary {
+                window_title: "Test".into(),
+                window_rect: [left, top, left + width, top + height],
+                monitor: capture::MonitorInfo {
+                    left,
+                    top,
+                    width,
+                    height,
+                    is_primary: left == 0 && top == 0,
+                },
+                elements: vec![],
+                text_list: String::new(),
+                image_path: String::new(),
+                preview_data_url: String::new(),
+                used_vision: false,
+                is_elevated: false,
+                needs_elevation: false,
+                is_loading: false,
+                elapsed_ms: 0,
+            },
+            annotated_image: image::RgbImage::new(1, 1),
+        }
+    }
+
+    #[test]
+    fn test_normalized_coords_across_any_resolution_and_multimonitor() {
+        // 1080p primary
+        let o1080 = dummy_obs(0, 0, 1920, 1080);
+        assert_eq!(
+            resolve_target(&json!({"nx": 500, "ny": 500}), &o1080).unwrap(),
+            Some((960, 540))
+        );
+        // 1440p primary
+        let o1440 = dummy_obs(0, 0, 2560, 1440);
+        assert_eq!(
+            resolve_target(&json!({"nx": 500, "ny": 250}), &o1440).unwrap(),
+            Some((1280, 360))
+        );
+        // 4K UHD primary
+        let o4k = dummy_obs(0, 0, 3840, 2160);
+        assert_eq!(
+            resolve_target(&json!({"nx": 250, "ny": 750}), &o4k).unwrap(),
+            Some((960, 1620))
+        );
+        // Secondary monitor at negative virtual desktop offset (-1920, 120)
+        let o_left = dummy_obs(-1920, 120, 1920, 1080);
+        assert_eq!(
+            resolve_target(&json!({"nx": 500, "ny": 500}), &o_left).unwrap(),
+            Some((-960, 660))
+        );
+    }
+
+    #[test]
+    fn test_blind_model_fallback_detector() {
+        assert!(is_known_text_only_model("openai/gpt-oss-120b"));
+        assert!(is_known_text_only_model("llama-3.3-70b"));
+        assert!(!is_known_text_only_model("qwen/qwen3.8-27b"));
+        assert!(!is_known_text_only_model("claude-sonnet-4-5"));
+        assert!(!is_known_text_only_model("gemini-2.5-pro"));
+    }
 }

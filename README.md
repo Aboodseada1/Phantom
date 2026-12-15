@@ -27,7 +27,14 @@
   - Global `Esc` kill switch (Win32 `GetAsyncKeyState(VK_ESCAPE)` polling every 15 ms, cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`; suppresses self-trigger when Phantom intentionally sends `escape`).
   - Top-left `(0, 0)` corner `FAILSAFE`.
   - **UIPI Blocked-Move Detection**: If `SetCursorPos` fails to move the cursor >4 px on a >45 px glide, immediately aborts with `BlockedByElevation` instead of burning tokens.
-  - **1-Click Run as Admin**: Relaunches Phantom elevated via Win32 `ShellExecuteW("runas")`.
+  - **Resolution-Independent `0..1000` Coordinate System (`capture.rs`, `brain.rs`)**:
+  - Works identically on **any display & any resolution** (`720p`, `1080p`, `1440p`, `4K`, ultrawide, and negative-offset multi-monitor setups!).
+  - Draws subtle sky-cyan `100..900` dotted gridlines and dark-pill edge rulers onto every annotated screenshot, with box thickness and label font size scaled proportionally to screen dimensions.
+  - Annotates every UI element in the prompt with its normalized monitor center `@(nx,ny)` (`0..1000`) and resolves `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny` for drags) dynamically into exact physical screen pixels using the active monitor's `(left, top, width, height)`.
+- **Multi-Action `batch` Macros (`brain.rs`)**:
+  - Executes up to 25 rapid clicks, keystrokes, drags, types, or waits in a **single LLM turn** (with 45 ms pacing and instant `Esc` / `FAILSAFE` abort between every sub-step).
+- **Blind-Model Silent Proxy-Fallback Guard (`brain.rs`)**:
+  - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b`) and retries up to 2× to recover the real vision pool instead of clicking blindly.
 
 ### 3. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
 1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:
@@ -48,13 +55,28 @@
 - 100% click-through (`hud.set_ignore_cursor_events(true)` + `WS_EX_TRANSPARENT`), non-focus-stealing (`WS_EX_NOACTIVATE`), capture-excluded (`WDA_EXCLUDEFROMCAPTURE` — invisible to `BitBlt` screenshots).
 - Shrinks to `1×1` when hidden to free the GPU compositor surface, and exits cleanly when the main window closes.
 
-### 5. Native Document & File Creation Tools (`tools.rs`)
-Instead of fighting word-processor GUIs or risking broken copy-paste on 25–150 page books and reports, Phantom includes built-in native Rust file and publishing tools (default output folder: `%USERPROFILE%\Desktop\PhantomOutput\`, with full support for absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...`):
-- **`write_file(path, content, append)`**: Creates or appends UTF-8 files (`.md`, `.txt`, `.html`, `.csv`, `.json`, etc.) with automatic paragraph separation on append and returns exact byte size, word count, and estimated page count (~350 words/page).
-- **`read_file(path, max_chars)`**: Reads local files back into the next prompt step (one-shot context, up to 20,000 chars) so Phantom can review drafts or inspect local data.
-- **`create_docx(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)`**: Pure-Rust OOXML `.docx` ZIP builder (zero external runtime or Python dependencies!). Generates a styled cover page with page break, `Heading 1–4` hierarchy with automatic chapter page breaks, bold/italic/inline-code spans, bullet & numbered lists, indigo-accented callout blockquotes, monospaced code blocks, and styled tables (dark header row + alternating row shading). Supports compiling incremental multi-chapter `.md` drafts via `source_md` in milliseconds!
-- **`create_pdf(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)`**: Converts Markdown or `source_md` into a publication-styled HTML5 + `@page` print document and renders a crisp, verified `%PDF-` via headless Microsoft Edge (with Chrome fallback, zero flashing console windows).
-- **`open_file(path)`**: Opens any generated file in its default OS application (`ShellExecuteW("open")` on Windows, `open` on macOS, `xdg-open` on Linux).
+### 5. Native Power Tools Suite (`tools.rs`)
+Instead of fighting GUIs for tasks a computer can execute in milliseconds, Phantom ships with **14 pure-Rust native tools** (default output folder `%USERPROFILE%\Desktop\PhantomOutput\`, supporting absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...`):
+- **OS Window & App Control**:
+  - `list_windows` — lists all visible top-level windows with titles, process names, and `[ACTIVE]`/`[MINIMIZED]` state.
+  - `focus_window(query)` — instantly restores and focuses any open window by title or `.exe` name (using `AttachThreadInput` + `SetForegroundWindow`).
+  - `launch_app(target, args)` — launches any installed app, URL, or file via the OS shell.
+- **Safe Shell Runner**:
+  - `run_command(command, cwd, timeout_secs)` — runs PowerShell (Windows) / `sh` (Unix) with `CREATE_NO_WINDOW`, `Esc` abort, timeout (2–120 s), captured stdout/stderr (up to 6,000 chars), and a destructive-command safety blocklist.
+- **Instant Web & Downloads**:
+  - `fetch_url(url, max_chars)` — headless HTTP(S) webpage reader that strips scripts/styles/HTML into clean readable text in `< 1 s` (up to 16,000 chars).
+  - `download_file(url, path)` — direct HTTP(S) download into `Downloads` (or explicit path) with verified file size.
+- **Filesystem & Archives**:
+  - `list_dir(path, max_entries)` — lists folders & files with human-readable sizes.
+  - `unzip_file(zip_path, dest_dir)` — extracts `.zip` archives natively with Zip Slip path protection.
+- **Documents & Publishing**:
+  - `write_file(path, content, append)` — creates or appends UTF-8 files (`.md`, `.txt`, `.html`, `.csv`, `.json`, etc.) returning exact byte size, word count, and estimated page count (~350 words/page).
+  - `read_file(path, max_chars)` — reads local drafts/files back into the next prompt step (one-shot context, up to 20,000 chars).
+  - `create_docx(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)` — pure-Rust OOXML `.docx` ZIP builder (cover page, `Heading 1–4`, chapter page breaks, bold/italic/code, lists, callout quotes, styled tables; compiles multi-chapter `.md` files via `source_md`).
+  - `create_pdf(path, title, subtitle, author, markdown, source_md, chapter_page_breaks, open_after)` — publication HTML5 + `@page` print CSS rendered to verified `%PDF-` via headless Edge/Chrome.
+  - `open_file(path)` — opens any generated file in its default OS application.
+- **Studio Music & DAW Production**:
+  - `create_midi(path, bpm, tracks, open_after)` — pure-Rust Standard MIDI File (SMF Format 1, 480 TPQN) multi-track encoder! Supports note names (`"C2"`, `"F#1"`, `"A#4"`) or GM drum MIDI numbers (channel 9), `loop_beats` + `total_beats` auto-tiling for exact durations (e.g. a full 30-second 140 BPM 808 trap beat in 1 step ready to import into FL Studio via `Ctrl+Shift+M` / File → Import → MIDI).
 
 ### 6. Long-Horizon Memory, ACE Playbook, Rules & Resilience (`brain.rs`, `memory.rs`, `playbook.rs`)
 - **Unlimited Steps by Default (`PHANTOM_MAX_STEPS=0`)**: Runs until the goal is achieved (`"Done in N steps — <summary>"`) or `Esc` is pressed.
