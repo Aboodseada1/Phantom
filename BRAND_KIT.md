@@ -93,6 +93,9 @@ Programmatic tokens are available in [design-tokens.json](assets/brand/design-to
 | [social-preview.png](assets/brand/social-preview.png) | `1280 x 640` | PNG | GitHub Repository Social Preview (Settings -> Social preview) & Open Graph shares |
 | [github-footer-dark.png](assets/brand/github-footer-dark.png) | `1280 x 140` | PNG | GitHub README Footer (Dark Mode) |
 | [github-footer-light.png](assets/brand/github-footer-light.png) | `1280 x 140` | PNG | GitHub README Footer (Light Mode) |
+| [showcase-ui.png](assets/brand/showcase-ui.png) | `1280 x 680` | PNG | README Control Center UI, 3-Layer Vision & animated status pill showcase |
+| [showcase-pipeline.png](assets/brand/showcase-pipeline.png) | `1280 x 360` | PNG | README 4-stage closed-loop architecture pipeline visual |
+| [showcase-tools.png](assets/brand/showcase-tools.png) | `1280 x 420` | PNG | README 6-card Bento showcase of the 15 pure-Rust native tools |
 | [color-palette.png](assets/brand/color-palette.png) | `1280 x 440` | PNG | Brand Kit visual identity & color palette specimen |
 | [phantom-logo.png](assets/brand/phantom-logo.png) | `1024 x 1024` | PNG (Transparent) | Square primary logo (light surfaces) |
 | [phantom-logo-dark.png](assets/brand/phantom-logo-dark.png) | `1024 x 1024` | PNG (Transparent) | Square primary logo (dark surfaces, crisp white cursor) |

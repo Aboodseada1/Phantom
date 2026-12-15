@@ -8,11 +8,11 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 - **Official Brand Kit (`BRAND_KIT.md`, `assets/brand/`)**:
   - Studied `phantom-logo.png` (prismatic 3D infinity ribbon + precision cursor arrow) and sampled its exact 7-color prism palette (`#0C78E4`, `#309CA8`, `#3CC06C`, `#F0A83C`, `#F06C54`, `#5454CC`, `#181818`).
   - Generated halo-free transparent light & dark logos (`phantom-logo.png`, `phantom-logo-dark.png`, `phantom-mark-light.png`, `phantom-mark-dark.png`), a 4x-supersampled squircle app icon (`phantom-app-icon-512.png`), synced desktop app icons (`src-tauri/icons/*`), and embedded the official mark inside the React title bar (`src/App.tsx`).
-  - Rendered 2x-DPI GitHub brand visuals: auto-switching dark/light hero banners (`github-banner-dark.png`, `github-banner-light.png`, `1280x420`), Open Graph Social Preview card (`social-preview.png`, `1280x640`), dark/light README footers (`github-footer-dark.png`, `github-footer-light.png`, `1280x140`), and visual palette specimen (`color-palette.png`, `1280x440`).
+  - Rendered 2x-DPI GitHub brand visuals: auto-switching dark/light hero banners (`github-banner-dark.png`, `github-banner-light.png`, `1280x420`), Open Graph Social Preview card (`social-preview.png`, `1280x640`), dark/light README footers (`github-footer-dark.png`, `github-footer-light.png`, `1280x140`), visual palette specimen (`color-palette.png`, `1280x440`), and three README product visuals (`showcase-ui.png`, `showcase-pipeline.png`, `showcase-tools.png`).
   - Published machine-readable design tokens (`assets/brand/design-tokens.json`, `assets/brand/design-tokens.css`) and full usage guidelines (`BRAND_KIT.md`).
 - **Open-Source Community Suite**:
   - Added `LICENSE` (MIT), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, and `.github/` bug report, feature request, and pull request templates.
-  - Upgraded `README.md` with theme-aware `<picture>` hero & footer banners, Shields.io badges, quick-jump links, complete feature & native-tool reference, and cross-platform contributor roadmap.
+  - Upgraded `README.md` with theme-aware `<picture>` hero & footer banners, `for-the-badge` Shields.io badges, full-width product UI, 4-stage pipeline, and 15-tool Bento showcase graphics, scannable feature cards, real-world workflow examples, collapsible technical deep-dives, and cross-platform contributor roadmap.
 
 ## [v0.9.2] - Fixed Vision Ceiling Downgrade Loop, Nested Action Unwrapping & Zero Screen Dimming
 - **Fixed 100% Blind-Proxy Loop (`brain.rs`)**:
