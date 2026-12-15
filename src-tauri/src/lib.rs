@@ -2,6 +2,7 @@
 
 pub mod brain;
 pub mod capture;
+pub mod device;
 pub mod eyes;
 pub mod hands;
 pub mod memory;
@@ -164,6 +165,7 @@ pub struct SystemStatus {
     pub screen_height: i32,
     pub refresh_hz: u32,
     pub cpu_cores: usize,
+    pub device: device::DeviceProfile,
     pub is_admin: bool,
     pub has_omniparser: bool,
     pub is_running: bool,
@@ -172,11 +174,7 @@ pub struct SystemStatus {
 
 #[tauri::command]
 fn get_system_status() -> SystemStatus {
-    let (w, h) = hands::screen_size();
-    let refresh_hz = hands::display_refresh_hz();
-    let cpu_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4);
+    let dev = device::DeviceProfile::get();
     let last_click_path = project_root().join("debug").join("last_click.png");
     let last_click_preview = if last_click_path.is_file() {
         image::open(&last_click_path)
@@ -187,15 +185,21 @@ fn get_system_status() -> SystemStatus {
     };
 
     SystemStatus {
-        screen_width: w,
-        screen_height: h,
-        refresh_hz,
-        cpu_cores,
+        screen_width: dev.primary_width,
+        screen_height: dev.primary_height,
+        refresh_hz: dev.primary_refresh_hz,
+        cpu_cores: dev.cpu_threads,
+        device: dev,
         is_admin: eyes::is_current_process_admin(),
         has_omniparser: vision::has_omniparser_model(),
         is_running: RUNNING.load(Ordering::SeqCst),
         last_click_preview,
     }
+}
+
+#[tauri::command]
+fn rescan_device() -> device::DeviceProfile {
+    device::DeviceProfile::rescan()
 }
 
 #[tauri::command]
@@ -502,6 +506,8 @@ async fn test_hands_notepad(app: AppHandle, debug_clicks: bool) -> Result<String
 pub fn run() {
     hands::enable_dpi_awareness();
     hands::start_kill_switch();
+    // Gather & cache device specs once on startup (`device.json`).
+    let _ = device::DeviceProfile::get();
 
     tauri::Builder::default()
         .setup(|app| {
@@ -527,6 +533,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_system_status,
+            rescan_device,
             get_config,
             save_config,
             get_rules,
@@ -554,6 +561,12 @@ mod tests {
         let (w, h) = hands::screen_size();
         println!("Rust DPI screen size: {w}x{h}");
         assert!(w >= 800 && h >= 600);
+
+        // Device profile (OS, CPU, RAM, GPU, all displays + native Hz)
+        let dev = device::DeviceProfile::rescan();
+        println!("DeviceProfile: {}", dev.prompt_summary());
+        assert!(dev.primary_width >= 800 && dev.primary_refresh_hz >= 30);
+        assert!(device::DeviceProfile::cache_path().is_file());
 
         // Adaptive glide speed bounds
         assert!((hands::adaptive_duration(0, 0, 100, 0) - 0.18).abs() < 1e-6);

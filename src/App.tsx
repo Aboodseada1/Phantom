@@ -1137,6 +1137,39 @@ export default function App() {
                 />
               </div>
 
+              {status?.device && (
+                <div className="pt-3 border-t border-white/[0.07]">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-slate-300 font-medium">Detected Device Profile (device.json)</p>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await invoke("rescan_device");
+                          await refreshSystemStatus();
+                          showToast("Device specs re-scanned and saved to device.json");
+                        } catch (e) {
+                          showToast(String(e));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Re-scan
+                    </button>
+                  </div>
+                  <div className="rounded-lg bg-[#090B10] border border-white/[0.07] p-2.5 space-y-1 text-[11px] font-mono text-slate-300">
+                    <div>OS: {status.device.os_version} ({status.device.arch})</div>
+                    <div className="truncate">CPU: {status.device.cpu_name} ({status.device.cpu_threads} threads)</div>
+                    <div>RAM: {status.device.total_ram_gb.toFixed(1)} GB</div>
+                    <div className="truncate">GPU: {status.device.gpu_name}</div>
+                    <div>
+                      Displays: {status.device.displays.map((d) => `${d.width}×${d.height}@${d.refresh_hz}Hz`).join(", ")}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-3 border-t border-white/[0.07]">
                 <p className="text-slate-400 font-medium mb-2">Hardware & Input Diagnostics</p>
                 <button

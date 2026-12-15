@@ -8,9 +8,10 @@ dist/
 # Rust / Tauri
 src-tauri/target/
 
-# Runtime debug captures, run logs, task memory & local ONNX models
+# Runtime debug captures, run logs, task memory, local device cache & ONNX models
 debug/
 logs/
 memory/
 models/
+device.json
 legacy-py/__pycache__/

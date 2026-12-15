@@ -58,11 +58,36 @@ export interface ModelInfo {
   vision_capable: boolean;
 }
 
+export interface DisplaySpec {
+  name: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  refresh_hz: number;
+  is_primary: boolean;
+}
+
+export interface DeviceProfile {
+  os: string;
+  os_version: string;
+  arch: string;
+  cpu_name: string;
+  cpu_threads: number;
+  total_ram_gb: number;
+  gpu_name: string;
+  displays: DisplaySpec[];
+  primary_width: number;
+  primary_height: number;
+  primary_refresh_hz: number;
+}
+
 export interface SystemStatus {
   screen_width: number;
   screen_height: number;
   refresh_hz: number;
   cpu_cores: number;
+  device: DeviceProfile;
   is_admin: boolean;
   has_omniparser: boolean;
   is_running: boolean;

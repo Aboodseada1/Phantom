@@ -2,17 +2,13 @@
 //! Unicode typing, hotkeys, scrolling, FAILSAFE, and global Esc kill switch.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Once;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HANDLE, POINT};
-use windows::Win32::Graphics::Gdi::{
-    EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS,
-};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
@@ -72,30 +68,12 @@ static ABORTED: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
 static DEBUG_MODE: AtomicBool = AtomicBool::new(false);
 static FAILSAFE_ENABLED: AtomicBool = AtomicBool::new(true);
-static REFRESH_HZ: AtomicU32 = AtomicU32::new(0);
 
-/// Query the primary monitor's native refresh rate in Hz (e.g. 60, 120, 144, 165, 240).
+/// Return the active display's native refresh rate from the cached DeviceProfile (any Hz: 60, 75, 120, 144, 165, 240...).
 pub fn display_refresh_hz() -> u32 {
-    let cached = REFRESH_HZ.load(Ordering::Relaxed);
-    if cached >= 30 {
-        return cached;
-    }
-    let hz = unsafe {
-        let mut dm = DEVMODEW {
-            dmSize: std::mem::size_of::<DEVMODEW>() as u16,
-            ..Default::default()
-        };
-        if EnumDisplaySettingsW(PCWSTR::null(), ENUM_CURRENT_SETTINGS, &mut dm).as_bool()
-            && dm.dmDisplayFrequency >= 30
-            && dm.dmDisplayFrequency <= 500
-        {
-            dm.dmDisplayFrequency
-        } else {
-            60
-        }
-    };
-    REFRESH_HZ.store(hz, Ordering::Relaxed);
-    hz
+    crate::device::DeviceProfile::get()
+        .primary_refresh_hz
+        .clamp(30, 500)
 }
 
 struct HighResTimerGuard;

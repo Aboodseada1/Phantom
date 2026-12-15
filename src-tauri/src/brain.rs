@@ -92,20 +92,23 @@ pub fn save_user_rules(content: &str) -> Result<(), String> {
 }
 
 fn build_system_prompt() -> String {
+    let device_line = crate::device::DeviceProfile::get().prompt_summary();
     let rules = load_user_rules();
     let cleaned: Vec<&str> = rules
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    if cleaned.is_empty() {
-        SYSTEM_PROMPT.to_string()
-    } else {
-        format!(
-            "{SYSTEM_PROMPT}\n\n## User Rules (HIGHEST PRIORITY — MUST FOLLOW STRICTLY)\n{}",
+    let mut prompt = format!(
+        "{SYSTEM_PROMPT}\n\n## Host Device Environment\n{device_line}"
+    );
+    if !cleaned.is_empty() {
+        prompt.push_str(&format!(
+            "\n\n## User Rules (HIGHEST PRIORITY — MUST FOLLOW STRICTLY)\n{}",
             cleaned.join("\n")
-        )
+        ));
     }
+    prompt
 }
 
 // ---------------------------------------------------------------------------
