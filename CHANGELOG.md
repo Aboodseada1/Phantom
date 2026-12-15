@@ -4,6 +4,15 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v1.0.2] - Verified Tool History, Low-Reasoning GPT-5 Accuracy & Explicit GUI-App Execution
+- **Fixed Native Tool Self-Gaslighting Loop (`src-tauri/src/brain.rs`)**:
+  - Separated deterministic native tools (`write_file`, `run_command`, `read_file`, `list_dir`, `list_windows`, `fetch_url`, `download_file`, `unzip_file`, `create_docx`, `create_pdf`, `create_midi`, `screenshot`, `read_page`) from GUI actions in step history: native tools now record compact inline output snippets (`compact_tool_snippet()`) with `-> VERIFIED OK: ...` instead of `effect UNVERIFIED until you check the next screenshot`, stopping models from staring at an unchanged browser window and endlessly redoing already-completed file/command steps.
+- **GPT-5 Low Reasoning & Schema Reliability (`src-tauri/src/brain.rs`, `src-tauri/src/tools.rs`)**:
+  - Enabled `"reasoning_effort": "low"` (`max_completion_tokens: 1800`, default temperature) for `gpt-5*` / `o3*` / `o4*` models (verified ~1.05 s, ~23 reasoning tokens on `gpt-5.4-mini`) to eliminate missing-field JSON truncation (`{"action":"run_command"}` / `{"action":"launch_app"}`), plus self-healing HTTP 400 fallback for proxies that reject `reasoning_effort`.
+  - Added copy-paste field templates to missing-parameter errors in `tools.rs` and windowed error escalation (`2+` errors in last 4 steps) so `planner_model` catches alternating `ERROR -> OK -> ERROR` loops.
+- **Explicit GUI-App Fidelity (`src-tauri/src/brain.rs`)**:
+  - Updated `SYSTEM_PROMPT` Rule 3 so whenever a user explicitly requests an application or GUI workflow (Settings, File Explorer, Calculator, Notepad, Chrome, Word), Phantom visibly opens and interacts with that real application via mouse and keyboard instead of silently bypassing it with `run_command`.
+
 ## [v1.0.1] - OpenAI GPT-5 / o-Series Compatibility & Multi-Provider Vision Detection
 - **GPT-5 & o-Series Parameter Support (`src-tauri/src/brain.rs`)**:
   - Added `build_chat_payload()` to automatically send `max_completion_tokens` (1600) for `gpt-5*` (`gpt-5.4-mini`, `gpt-5.4`, `gpt-5.4-nano`, `gpt-5.2`, `gpt-5.1`, `gpt-5`) and `o1*`/`o3*`/`o4*` models while preserving `max_tokens` (950) for classic OpenAI-compatible endpoints (`gpt-4.1-mini`, Qwen, Groq, Ollama, vLLM), and omitting `temperature: 0.0` for fixed-temperature o-series reasoning models.

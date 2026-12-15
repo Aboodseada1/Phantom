@@ -1651,7 +1651,7 @@ pub fn focus_window(query: &str) -> Result<String, String> {
 pub fn launch_app(target: &str, args: Option<&str>) -> Result<String, String> {
     let t = target.trim();
     if t.is_empty() {
-        return Err("launch_app requires a non-empty `target`".into());
+        return Err("launch_app requires a non-empty top-level \"target\" field (e.g. {\"action\":\"launch_app\",\"target\":\"ms-settings:display\"})".into());
     }
 
     #[cfg(windows)]
@@ -1728,7 +1728,7 @@ const BLOCKED_CMD_PATTERNS: &[&str] = &[
 pub fn run_command(command: &str, cwd: Option<&str>, timeout_secs: u64) -> Result<String, String> {
     let cmd_str = command.trim();
     if cmd_str.is_empty() {
-        return Err("run_command requires a non-empty `command`".into());
+        return Err("run_command requires a non-empty top-level \"command\" field (e.g. {\"action\":\"run_command\",\"command\":\"...\"})".into());
     }
     let lower = cmd_str.to_ascii_lowercase();
     for bad in BLOCKED_CMD_PATTERNS {

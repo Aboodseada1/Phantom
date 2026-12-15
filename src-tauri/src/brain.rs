@@ -23,8 +23,11 @@ const KNOWN_VISION_MODELS: &[&str] = &["qwen/qwen3.8-27b", "qwen3.8-27b", "qwen2
 
 const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent controlling the real mouse, keyboard, and native tools.
 
-Reply with ONE FLAT JSON object (no markdown, no extra text; NEVER nest an object inside "action"):
-{"observe":"what I see & what changed","check":"last expected result achieved? yes/no/first-step + evidence","plan":"remaining steps","expected":"visible outcome of this action","action":"click","id":14}
+Reply with ONE FLAT JSON object (no markdown, no extra text; NEVER nest an object inside "action"; ALWAYS include the required parameter fields for your chosen action at TOP LEVEL!):
+- Click: {"observe":"...","check":"yes/no/first-step + evidence","plan":"...","expected":"...","action":"click","id":14}
+- Launch: {"observe":"...","check":"...","plan":"...","expected":"...","action":"launch_app","target":"ms-settings:display"}
+- Command: {"observe":"...","check":"...","plan":"...","expected":"...","action":"run_command","command":"..."}
+- Write: {"observe":"...","check":"...","plan":"...","expected":"...","action":"write_file","path":"Desktop\\a.txt","content":"hi"}
 
 Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
 - Mouse ("id" preferred, or normalized 0..1000 "nx"/"ny" via blue rulers & @(nx,ny); optional "modifiers":["ctrl"|"shift"|"alt"]):
@@ -35,11 +38,11 @@ Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
   press_key: combo (e.g. "ctrl+t","ctrl+s","enter","escape","space"), optional repeat (1-20)
   scroll: clicks (-down/+up), h_clicks, optional id/nx/ny
   batch: steps (max 8 actions; aborts if foreground window changes; fixed buttons only - NEVER in rich editors/dialogs)
-- Native Tools (PREFER over GUI when faster/cleaner):
+- Native Tools (use for background file/web/check steps where no specific GUI app was requested):
   screenshot: path (default Pictures/Screenshots/phantom.png), optional region [nx1,ny1,nx2,ny2]
   read_page (reads browser/app text) | list_windows | focus_window (query; native apps beat browser tabs)
-  launch_app: target (exe, URL, or shell:AppsFolder\<AppID>), optional args (tracks opened windows as YOURS)
-  run_command: command (PowerShell), optional cwd, timeout_secs (check registry/files/StartApps cheaply!)
+  launch_app: target (REQUIRED - exe, URI like "ms-settings:display", "calc", "notepad", "explorer", "chrome", URL, or shell:AppsFolder\<AppID>), optional args (tracks opened windows as YOURS)
+  run_command: command (REQUIRED - PowerShell), optional cwd, timeout_secs
   fetch_url: url, max_chars | download_file: url, optional path
   list_dir: path (supports Desktop, Downloads, Documents, Pictures, or full path) | unzip_file: zip_path, optional dest_dir
   write_file: path, content, append (relative paths -> Desktop\PhantomOutput\) | read_file: path, max_chars
@@ -50,12 +53,12 @@ Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
 Optional "memory" delta on any action (zero extra calls): {"plan":[...],"completed":"...","add_note":"...","current_focus":"...","next":"...","progress":"..."}
 
 Rules:
-1. If "check" is "no" or NO VISIBLE CHANGE, you MUST change approach - NEVER repeat the same failed action.
+1. If "check" is "no" or NO VISIBLE CHANGE, change approach - NEVER repeat the same failed action. When history says `VERIFIED OK` for a native tool, it ALREADY SUCCEEDED; never redo it, move straight to the next unfinished step!
 2. Check state cheaply FIRST (`run_command`, `list_windows`, `val="..."` on Edit boxes). If already satisfied (e.g. Dark Mode already on, PS already 1080x1080), skip redundant edits or return `done`.
-3. Tool priority: native tool/CLI > universal shortcuts (`ctrl+s`,`ctrl+t`,`ctrl+w`,`ctrl+c`,`ctrl+v`) > visible mouse menus/buttons. NEVER guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file, NEVER press shift+ctrl+m!).
+3. RESPECT EXPLICIT APP/GUI TASKS: Whenever the goal explicitly names an app or GUI workflow (e.g. "Open Settings > Display", "using File Explorer", "Use Calculator", "Open a NEW Notepad and type...", "In Chrome, search...", "Open in Word"), you MUST VISIBLY open and operate that real app with mouse/keyboard (`launch_app` / `[Taskbar]` + `click` / `type_text` / `press_key`) - NEVER silently bypass an explicitly requested GUI app with `run_command`! Use native tools for background file/web/check steps, and never guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file).
 4. Installed desktop apps FIRST (`Get-StartApps | ? Name -like '*App*'`, `launch_app "shell:AppsFolder\<AppID>"`, `[Taskbar]`, `focus_window`) before Chrome web versions.
 5. File Explorer navigation: click sidebar item or type full absolute path (`C:\Users\...\Desktop`) in Address Bar - NOT relative "Desktop" or breadcrumb split-buttons.
-6. Calculator: type full expression once (`"25*4+7="` or `"25*4+7"` + `press_enter:true`). Rich editors (Notion/Docs): type ONE line, Enter, verify screenshot, repeat.
+6. Calculator: open `calc`, then type the full expression once (`"25*4+7="` or `"25*4+7"` + `press_enter:true`). Rich editors (Notion/Docs): type ONE line, Enter, verify screenshot, repeat.
 7. Screenshots: use native `screenshot` tool unless explicitly asked to test `Win+Shift+S`. Always wait if an expected overlay/dialog isn't active yet.
 8. Windows YOU launched (`Windows YOU launched`) and tabs YOU opened are YOURS - close them cleanly when finished; NEVER close/overwrite user windows or tabs.
 9. Downloads: wait 2-3s for Save/IDM dialog or verify new file in `Downloads folder` before `done`.
@@ -502,6 +505,16 @@ impl LlmClient {
                         }
                         continue;
                     }
+                    // Fallback 1d: auto-drop reasoning_effort if a proxy or model snapshot rejects it
+                    if code == 400
+                        && lower.contains("reasoning_effort")
+                        && payload.get("reasoning_effort").is_some()
+                    {
+                        if let Some(obj) = payload.as_object_mut() {
+                            obj.remove("reasoning_effort");
+                        }
+                        continue;
+                    }
                     // Fallback 2: model doesn't support response_format=json_object -> retry plain
                     if json_mode
                         && (lower.contains("response_format")
@@ -570,9 +583,14 @@ fn uses_max_completion_tokens(model_id: &str) -> bool {
         || b.starts_with("o4")
 }
 
+fn uses_low_reasoning(model_id: &str) -> bool {
+    let b = bare_model_name(model_id);
+    b.starts_with("gpt-5") || b.starts_with("o3") || b.starts_with("o4")
+}
+
 fn omits_zero_temperature(model_id: &str) -> bool {
     let b = bare_model_name(model_id);
-    b.starts_with("o1") || b.starts_with("o3") || b.starts_with("o4")
+    b.starts_with("gpt-5") || b.starts_with("o1") || b.starts_with("o3") || b.starts_with("o4")
 }
 
 fn is_vision_model_id(model_id: &str) -> bool {
@@ -617,12 +635,15 @@ fn build_chat_payload(target_model: &str, messages: Vec<Value>, json_mode: bool)
         "messages": messages,
     });
     if uses_max_completion_tokens(target_model) {
-        payload["max_completion_tokens"] = json!(1600);
+        payload["max_completion_tokens"] = json!(1800);
     } else {
         payload["max_tokens"] = json!(950);
     }
+    if uses_low_reasoning(target_model) {
+        payload["reasoning_effort"] = json!("low");
+    }
     if !omits_zero_temperature(target_model) {
-        payload["temperature"] = json!(0.0);
+        payload["temperature"] = json!(0.1);
     }
     if json_mode {
         payload["response_format"] = json!({"type": "json_object"});
@@ -1067,7 +1088,7 @@ fn thumb_diff_ratio(a: &[u8], b: &[u8]) -> f32 {
         / a.len() as f32
 }
 
-fn is_non_gui_action(kind: &str) -> bool {
+fn is_verified_native_tool(kind: &str) -> bool {
     matches!(
         kind,
         "write_file"
@@ -1083,8 +1104,23 @@ fn is_non_gui_action(kind: &str) -> bool {
             | "create_pdf"
             | "create_midi"
             | "screenshot"
-            | "wait"
     )
+}
+
+fn is_non_gui_action(kind: &str) -> bool {
+    is_verified_native_tool(kind) || kind == "wait"
+}
+
+fn compact_tool_snippet(text: &str, max_chars: usize) -> String {
+    let one_line: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut out: String = one_line.chars().take(max_chars).collect();
+    if one_line.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1764,8 +1800,10 @@ where
     let mut prev_thumb: Option<Vec<u8>> = None;
     let mut prev_el_sigs: HashSet<String> = HashSet::new();
     let mut prev_action_kind = String::new();
+    let mut prev_succeeded = false;
     let mut idle_streak: usize = 0;
     let mut consecutive_errors: usize = 0;
+    let mut recent_error_steps: Vec<usize> = Vec::new();
     let mut done_rejections: usize = 0;
     let mut owned_windows: Vec<String> = Vec::new();
 
@@ -1943,10 +1981,15 @@ where
                 .take(8)
                 .cloned()
                 .collect();
-            if is_non_gui_action(&prev_action_kind) {
+            if prev_succeeded && is_verified_native_tool(&prev_action_kind) {
                 idle_streak = 0;
                 format!(
-                    "Previous action `{prev_action_kind}` was a background/non-GUI tool (screen change {:.2}%).",
+                    "Previous step (`{prev_action_kind}`) was a VERIFIED native tool whose result is already recorded as VERIFIED OK in Recent History above. Do NOT repeat it; proceed immediately to the next unfinished step."
+                )
+            } else if is_non_gui_action(&prev_action_kind) {
+                idle_streak = 0;
+                format!(
+                    "Previous action `{prev_action_kind}` was a background/non-GUI step (screen change {:.2}%).",
                     ratio * 100.0
                 )
             } else if ratio < 0.0005 && added.is_empty() && removed.is_empty() {
@@ -2006,9 +2049,14 @@ where
             json!({"role": "user", "content": user_content}),
         ];
 
-        // Optional dual-model planner: engage `planner_model` on Step 1, idle_streak >= 2, or 2+ errors.
+        // Optional dual-model planner: engage `planner_model` on Step 1, idle_streak >= 2,
+        // 2+ consecutive errors, or 2+ errors within the last 4 steps (breaks alternating error loops).
+        let recent_errs = recent_error_steps
+            .iter()
+            .filter(|&&s| step.saturating_sub(s) <= 4)
+            .count();
         let use_planner = !config.planner_model.trim().is_empty()
-            && (step == 1 || idle_streak >= 2 || consecutive_errors >= 2);
+            && (step == 1 || idle_streak >= 2 || consecutive_errors >= 2 || recent_errs >= 2);
         let step_model_override = if use_planner {
             Some(config.planner_model.as_str())
         } else {
@@ -2434,8 +2482,9 @@ where
                 .await
                 .map_err(|e| format!("read_page join error: {e}"))?;
             let char_len = extracted.chars().count();
+            let snip = compact_tool_snippet(&extracted, 140);
             last_read_text = Some(extracted);
-            Ok(format!("read_page({char_len} chars)"))
+            Ok(format!("read_page({char_len} chars): {snip}"))
         } else if kind == "read_file" {
             let p = action["path"].as_str().unwrap_or("").to_string();
             let max_c = action["max_chars"].as_u64().unwrap_or(4000) as usize;
@@ -2445,8 +2494,9 @@ where
             match res {
                 Ok(text) => {
                     let char_len = text.chars().count();
+                    let snip = compact_tool_snippet(&text, 140);
                     last_read_text = Some(text);
-                    Ok(format!("read_file({char_len} chars)"))
+                    Ok(format!("read_file({char_len} chars): {snip}"))
                 }
                 Err(e) => Err(Err(e)),
             }
@@ -2457,8 +2507,9 @@ where
             match res {
                 Ok(text) => {
                     let char_len = text.chars().count();
+                    let snip = compact_tool_snippet(&text, 140);
                     last_read_text = Some(text);
-                    Ok(format!("list_windows({char_len} chars)"))
+                    Ok(format!("list_windows({char_len} chars): {snip}"))
                 }
                 Err(e) => Err(Err(e)),
             }
@@ -2471,8 +2522,9 @@ where
             match res {
                 Ok(text) => {
                     let char_len = text.chars().count();
+                    let snip = compact_tool_snippet(&text, 140);
                     last_read_text = Some(text);
-                    Ok(format!("list_dir({char_len} chars)"))
+                    Ok(format!("list_dir({char_len} chars): {snip}"))
                 }
                 Err(e) => Err(Err(e)),
             }
@@ -2487,9 +2539,9 @@ where
             .map_err(|e| format!("run_command join error: {e}"))?;
             match res {
                 Ok(text) => {
-                    let char_len = text.chars().count();
+                    let snip = compact_tool_snippet(&text, 160);
                     last_read_text = Some(text);
-                    Ok(format!("run_command({char_len} chars)"))
+                    Ok(format!("run_command -> {snip}"))
                 }
                 Err(e) => Err(Err(e)),
             }
@@ -2499,8 +2551,9 @@ where
             match tools::fetch_url(&u, max_c).await {
                 Ok(text) => {
                     let char_len = text.chars().count();
+                    let snip = compact_tool_snippet(&text, 140);
                     last_read_text = Some(text);
-                    Ok(format!("fetch_url({char_len} chars)"))
+                    Ok(format!("fetch_url({char_len} chars): {snip}"))
                 }
                 Err(e) => Err(Err(e)),
             }
@@ -2571,15 +2624,19 @@ where
         prev_action_kind = kind.clone();
         match exec_res {
             Ok(summary) => {
+                prev_succeeded = true;
                 consecutive_errors = 0;
-                // Patch 2: Honest history - never tell the model an action "worked" before verifying the next screenshot!
-                let hist_line = if expected.is_empty() {
+                // Deterministic native tools return verified OS/filesystem output directly;
+                // GUI & async app-launch actions stay honestly marked until the next screenshot confirms them.
+                let hist_line = if is_verified_native_tool(&kind) {
+                    format!("Step {step}: {desc} -> VERIFIED OK: {summary}")
+                } else if expected.is_empty() {
                     format!(
-                        "Step {step}: {desc} [{summary}] -> executed (effect UNVERIFIED until you check the next screenshot)"
+                        "Step {step}: {desc} [{summary}] -> executed (verify GUI effect in next screenshot)"
                     )
                 } else {
                     format!(
-                        "Step {step}: {desc} [{summary}] -> executed (effect UNVERIFIED); expected: {expected}"
+                        "Step {step}: {desc} [{summary}] -> executed (verify GUI effect in next screenshot); expected: {expected}"
                     )
                 };
                 history.push(hist_line);
@@ -2643,7 +2700,12 @@ where
                 return Ok(false);
             }
             Err(Err(err_msg)) => {
+                prev_succeeded = false;
                 consecutive_errors += 1;
+                recent_error_steps.push(step);
+                if recent_error_steps.len() > 16 {
+                    recent_error_steps.remove(0);
+                }
                 history.push(format!("Step {step}: {desc} -> ERROR: {err_msg}"));
                 logger.record_step(RunStepLog {
                     step,
@@ -2807,11 +2869,12 @@ mod tests {
 
     #[test]
     fn test_openai_gpt5_payload_and_vision_detection() {
-        // GPT-5.4-mini uses max_completion_tokens and supports temperature + json_object + vision
+        // GPT-5.4-mini uses max_completion_tokens + low reasoning (omits temperature) + json_object + vision
         let p5 = build_chat_payload("gpt-5.4-mini", vec![json!({"role":"user","content":"hi"})], true);
-        assert!(p5.get("max_completion_tokens").is_some());
+        assert_eq!(p5["max_completion_tokens"], json!(1800));
+        assert_eq!(p5["reasoning_effort"], json!("low"));
         assert!(p5.get("max_tokens").is_none());
-        assert_eq!(p5["temperature"], json!(0.0));
+        assert!(p5.get("temperature").is_none());
         assert_eq!(p5["response_format"]["type"], json!("json_object"));
         assert!(is_vision_model_id("gpt-5.4-mini"));
         assert!(is_vision_model_id("openai/gpt-5.4"));
@@ -2821,14 +2884,24 @@ mod tests {
         assert!(!is_vision_model_id("gpt-4o-realtime-preview"));
         assert!(!is_vision_model_id("openai/gpt-oss-120b"));
 
-        // Classic OpenAI-compatible models keep max_tokens
+        // Classic OpenAI-compatible models keep max_tokens + temperature
         let p4 = build_chat_payload("gpt-4.1-mini", vec![json!({"role":"user","content":"hi"})], true);
         assert_eq!(p4["max_tokens"], json!(950));
+        assert_eq!(p4["temperature"], json!(0.1));
         assert!(p4.get("max_completion_tokens").is_none());
+        assert!(p4.get("reasoning_effort").is_none());
 
-        // o-series reasoning models use max_completion_tokens and omit temperature=0
+        // o-series reasoning models use max_completion_tokens + low reasoning and omit temperature
         let po = build_chat_payload("o4-mini", vec![json!({"role":"user","content":"hi"})], true);
-        assert!(po.get("max_completion_tokens").is_some());
+        assert_eq!(po["max_completion_tokens"], json!(1800));
+        assert_eq!(po["reasoning_effort"], json!("low"));
         assert!(po.get("temperature").is_none());
+
+        // Compact tool snippet preserves inline stdout for verified history
+        assert_eq!(compact_tool_snippet("exit=0\n\ndark\n", 40), "exit=0 dark");
+        assert!(is_verified_native_tool("write_file"));
+        assert!(is_verified_native_tool("run_command"));
+        assert!(!is_verified_native_tool("click"));
+        assert!(!is_verified_native_tool("launch_app"));
     }
 }
