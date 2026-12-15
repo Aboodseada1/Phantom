@@ -4,6 +4,12 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v1.0.3] - Default Human GUI Mode (Visible Mouse & Taskbar-First Control) + Hybrid Mode Toggle
+- **First-Class Execution Mode (`PHANTOM_EXEC_MODE=human|hybrid` in `brain.rs`, `App.tsx`, `types.ts`, `.env.example`)**:
+  - Added **`Human GUI` mode as the default**, stripping and runtime-blocking headless CLI/shell bypass tools (`run_command`, `launch_app`, `fetch_url`, `download_file`, `focus_window`, `list_windows`) so Phantom visibly glides the real cursor to `[Taskbar]` icons, the Windows `Start` button, menus, tabs, and app buttons like a real human.
+  - Added a live **`Mode: Human GUI` | `Mode: Hybrid (+Shell)`** selector directly in the Control Center bar for users who explicitly want headless shell/CLI speed on bulk workflows.
+  - Updated starter `playbook.md` tips to reinforce taskbar-first / Start-menu clicking and clicking `Close (X)` instead of shell URIs.
+
 ## [v1.0.2] - Verified Tool History, Low-Reasoning GPT-5 Accuracy & Explicit GUI-App Execution
 - **Fixed Native Tool Self-Gaslighting Loop (`src-tauri/src/brain.rs`)**:
   - Separated deterministic native tools (`write_file`, `run_command`, `read_file`, `list_dir`, `list_windows`, `fetch_url`, `download_file`, `unzip_file`, `create_docx`, `create_pdf`, `create_midi`, `screenshot`, `read_page`) from GUI actions in step history: native tools now record compact inline output snippets (`compact_tool_snippet()`) with `-> VERIFIED OK: ...` instead of `effect UNVERIFIED until you check the next screenshot`, stopping models from staring at an unchanged browser window and endlessly redoing already-completed file/command steps.

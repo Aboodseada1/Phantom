@@ -211,6 +211,7 @@ Copy [.env.example](.env.example) to `.env` or edit live inside **Phantom -> Set
 | `PHANTOM_VISION` | `auto` | `auto` \| `on` \| `off` (attach annotated screenshots) |
 | `PHANTOM_DETECT` | `auto` | `auto` (3-layer fallback) \| `always` (UIA+OCR+Icons) \| `off` (UIA only) |
 | `PHANTOM_TOKEN_MODE` | `balanced` | `eco` (960 px, 50 elems) \| `balanced` (1152 px, 75 elems) \| `high` (1440 px, 120 elems) |
+| `PHANTOM_EXEC_MODE` | `human` | `human` (visible mouse/taskbar/Start GUI control) \| `hybrid` (enables shell/CLI & headless web tools) |
 | `PHANTOM_MAX_STEPS` | `0` | `0` = Unlimited until goal completes, or `1..10000` |
 | `PHANTOM_ACE` | `true` | Enable non-blocking post-run ACE Playbook learning |
 

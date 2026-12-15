@@ -48,6 +48,7 @@ const DEFAULT_CONFIG: PhantomConfig = {
   vision: "auto",
   detect_mode: "auto",
   token_mode: "balanced",
+  exec_mode: "human",
   max_steps: 0,
   debug_clicks: false,
   show_overlay: true,
@@ -504,16 +505,29 @@ export default function App() {
                 Auto-Hide
               </label>
 
-              <select
-                value={config.detect_mode}
-                onChange={(e) => setConfig({ ...config, detect_mode: e.target.value })}
-                aria-label="Detection mode"
-                className="ml-auto px-2 py-1 rounded-md bg-[#090B10] border border-white/[0.09] text-slate-300 text-[11px] focus:outline-none focus:border-violet-500 cursor-pointer"
-              >
-                <option value="auto">Detect: Auto (3-Layer)</option>
-                <option value="always">Detect: Always OCR+Icons</option>
-                <option value="off">Detect: UIA Only</option>
-              </select>
+              <div className="ml-auto flex items-center gap-1.5">
+                <select
+                  value={config.exec_mode || "human"}
+                  onChange={(e) => setConfig({ ...config, exec_mode: e.target.value })}
+                  aria-label="Execution mode"
+                  title="Human GUI moves the real mouse and clicks like a human (no shell/CLI shortcuts); Hybrid enables run_command and launch_app"
+                  className="px-2 py-1 rounded-md bg-[#090B10] border border-white/[0.09] text-emerald-300 text-[11px] focus:outline-none focus:border-violet-500 cursor-pointer"
+                >
+                  <option value="human">Mode: Human GUI</option>
+                  <option value="hybrid">Mode: Hybrid (+Shell)</option>
+                </select>
+
+                <select
+                  value={config.detect_mode}
+                  onChange={(e) => setConfig({ ...config, detect_mode: e.target.value })}
+                  aria-label="Detection mode"
+                  className="px-2 py-1 rounded-md bg-[#090B10] border border-white/[0.09] text-slate-300 text-[11px] focus:outline-none focus:border-violet-500 cursor-pointer"
+                >
+                  <option value="auto">Detect: Auto (3-Layer)</option>
+                  <option value="always">Detect: Always OCR+Icons</option>
+                  <option value="off">Detect: UIA Only</option>
+                </select>
+              </div>
             </div>
 
             {/* Action Buttons */}

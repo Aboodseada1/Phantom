@@ -6,8 +6,8 @@
 [gen-001] helpful=3 harmful=0 :: Always prioritize clicking visible UI menus, buttons, and icons with the mouse rather than guessing app-specific keyboard shortcuts; if a click does not change the screen, check if it is loading or try another visible control.
 [gen-002] helpful=1 harmful=0 :: For multi-page research or writing tasks, use read_page on key pages and store key facts via memory.add_note so they persist across app switches.
 [gen-004] helpful=1 harmful=0 :: When using Calculator, prefer typing the full expression with type_text (e.g., "25*4+7") instead of clicking individual buttons to avoid missed clicks.
-[gen-005] helpful=2 harmful=0 :: After launch_app, wait briefly or directly assume focus; avoid a separate focus_window call unless the window is confirmed open.
-[gen-006] helpful=1 harmful=0 :: Use ms-settings: URI to open specific Windows Settings pages (e.g., ms-settings:personalization-colors) for faster access.
+[gen-005] helpful=2 harmful=0 :: To switch to or open an app, check [Taskbar] first and click its icon with the mouse; if it is not on the taskbar, click the Start button on [Taskbar], type the app name, and click the app result.
+[gen-006] helpful=1 harmful=0 :: In Windows Settings, click System -> Display to read resolution or Personalization -> Colors to inspect theme without changing any toggle, then click the top-right Close (X) button when done.
 [gen-008] helpful=1 harmful=0 :: If an action includes open_after:true, trust the file is opened and skip extra verification like list_windows.
 
 ## CHROME

@@ -1,6 +1,6 @@
 [package]
 name = "phantom"
-version = "1.0.2"
+version = "1.0.3"
 description = "Phantom - Native Rust Windows 11 visible GUI agent"
 authors = ["Phantom"]
 edition = "2021"

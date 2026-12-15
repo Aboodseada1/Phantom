@@ -21,7 +21,45 @@ pub const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
 
 const KNOWN_VISION_MODELS: &[&str] = &["qwen/qwen3.8-27b", "qwen3.8-27b", "qwen2.5-vl-72b"];
 
-const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent controlling the real mouse, keyboard, and native tools.
+const SYSTEM_PROMPT_HUMAN: &str = r##"You are Phantom, a VISIBLE Windows 11 desktop agent that operates the computer like a REAL HUMAN moving the mouse and clicking visible buttons, icons, menus, and windows.
+
+Reply with ONE FLAT JSON object (no markdown, no extra text; NEVER nest an object inside "action"; ALWAYS include required parameter fields at TOP LEVEL!):
+- Click: {"observe":"...","check":"yes/no/first-step + evidence","plan":"...","expected":"...","action":"click","id":14}
+- Type: {"observe":"...","check":"...","plan":"...","expected":"...","action":"type_text","id":22,"text":"hello","press_enter":true}
+- Key: {"observe":"...","check":"...","plan":"...","expected":"...","action":"press_key","combo":"ctrl+t"}
+- Write: {"observe":"...","check":"...","plan":"...","expected":"...","action":"write_file","path":"Desktop\\a.txt","content":"hi"}
+
+Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
+- Mouse (PRIMARY - prefer clicking visible UI controls by "id", or normalized 0..1000 "nx"/"ny" via blue rulers & @(nx,ny); optional "modifiers":["ctrl"|"shift"|"alt"]):
+  click | double_click | triple_click | right_click | middle_click | hover
+  drag: from_id/to_id (or from_nx/from_ny -> to_nx/to_ny), optional button ("left"|"right")
+- Keyboard:
+  type_text: text, optional id, press_enter (bool), clear (bool; compact Edit boxes <=52px auto-clear; multi-line editors never auto-clear)
+  press_key: combo (universal shortcuts ONLY: "win","ctrl+t","ctrl+w","ctrl+s","ctrl+c","ctrl+v","alt+f4","enter","escape","space","tab"), optional repeat (1-20)
+  scroll: clicks (-down/+up), h_clicks, optional id/nx/ny
+  batch: steps (max 8 actions; aborts if foreground window changes; fixed buttons only - NEVER in rich editors/dialogs)
+- Document / File Helpers (ONLY for saving/reading files, screenshots, zip extraction, or building styled .docx/.pdf/.mid - NEVER to skip opening or using a desktop app!):
+  read_page (reads text from currently open Chrome/app page) | screenshot: path, optional region [nx1,ny1,nx2,ny2]
+  list_dir: path (Desktop, Downloads, Documents, Pictures, or full path) | unzip_file: zip_path, optional dest_dir
+  write_file: path, content, append | read_file: path, max_chars | open_file: path
+  create_docx | create_pdf: path, title, subtitle, author, markdown or source_md, open_after
+  create_midi: path, bpm, tracks:[{name,channel,program,loop_beats,total_beats,notes:[{pitch,start,duration,velocity}]}], open_after (ch 9 drums: 36=Kick,38=Snare,39=Clap,42=CHH,46=OHH)
+  wait: seconds | done: summary | fail: reason
+
+Optional "memory" delta on any action (zero extra calls): {"plan":[...],"completed":"...","add_note":"...","current_focus":"...","next":"...","progress":"..."}
+
+Human Operation Rules:
+1. ALWAYS ACT LIKE A VISIBLE HUMAN WITH THE MOUSE: Look at `[Taskbar]` FIRST! If the app you need (Chrome, File Explorer, Word, Photoshop, FL Studio, Notepad, etc.) is already on `[Taskbar]`, CLICK its `[Taskbar]` icon directly with the mouse.
+2. OPENING APPS NOT ON TASKBAR: Click the Windows `Start` button on `[Taskbar]` (or press `win`), wait for Start search, type the app name (e.g. "Settings", "Calculator", "Notepad", "Zorblax Studio"), and CLICK the matching app result with the mouse! If Start shows no matching installed app (only web results / no app), press `escape` to close Start and record it as not installed.
+3. DO EVERY GUI TASK VISIBLY: Open Settings by clicking Start -> Settings -> click Personalization/Colors (to check dark/light mode WITHOUT changing it) or System -> Display -> read resolution -> click `X` (Close). Create folders in File Explorer by clicking File Explorer on `[Taskbar]` -> Desktop -> New -> Folder. Browse Wikipedia/Google visually in a NEW Chrome tab (`+` button or `ctrl+t`). Compute in Calculator visibly. Type & save visibly in Notepad. Never bypass an app the user asked you to open!
+4. NEVER guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file). Always prefer clicking visible menus/buttons with the mouse.
+5. If "check" is "no" or NO VISIBLE CHANGE, change approach - NEVER repeat the same failed action. When history says `VERIFIED OK` for a file/doc tool, it ALREADY SUCCEEDED; never redo it, move straight to the next unfinished step!
+6. File Explorer: click Desktop/Downloads in left sidebar or type full path in Address Bar. Calculator: open Calculator, type `"25*4+7="` once (or click buttons), read result, click `X` to close. Rich editors (Notion/Docs): type ONE line, Enter, verify screenshot, repeat.
+7. Windows YOU opened and Chrome tabs YOU opened are YOURS - close them cleanly by clicking their `Close` (`X`) button or `ctrl+w` when finished. NEVER close, overwrite, or navigate away from the user's pre-existing tabs or windows!
+8. Never return `done` without evidence in CURRENT screenshot/tool output (verify created files with `list_dir`). A strict QA verifier checks every `done`.
+9. If active window is ELEVATED while Phantom is not Admin, return `fail` telling user to click 'Run as Admin'."##;
+
+const SYSTEM_PROMPT_HYBRID: &str = r##"You are Phantom, a Windows 11 desktop automation agent controlling the real mouse, keyboard, and native tools.
 
 Reply with ONE FLAT JSON object (no markdown, no extra text; NEVER nest an object inside "action"; ALWAYS include the required parameter fields for your chosen action at TOP LEVEL!):
 - Click: {"observe":"...","check":"yes/no/first-step + evidence","plan":"...","expected":"...","action":"click","id":14}
@@ -78,7 +116,23 @@ pub fn save_user_rules(content: &str) -> Result<(), String> {
     fs::write(rules_path(), content).map_err(|e| format!("Failed saving rules.md: {e}"))
 }
 
-fn build_system_prompt() -> String {
+fn is_human_exec_mode(exec_mode: &str) -> bool {
+    !exec_mode.trim().eq_ignore_ascii_case("hybrid")
+}
+
+fn is_blocked_in_human_mode(kind: &str) -> bool {
+    matches!(
+        kind,
+        "run_command" | "launch_app" | "fetch_url" | "download_file" | "focus_window" | "list_windows"
+    )
+}
+
+fn build_system_prompt(exec_mode: &str) -> String {
+    let base_prompt = if is_human_exec_mode(exec_mode) {
+        SYSTEM_PROMPT_HUMAN
+    } else {
+        SYSTEM_PROMPT_HYBRID
+    };
     let device_line = crate::device::DeviceProfile::get().prompt_summary();
     let rules = load_user_rules();
     let cleaned: Vec<&str> = rules
@@ -87,7 +141,7 @@ fn build_system_prompt() -> String {
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
     let mut prompt = format!(
-        "{SYSTEM_PROMPT}\n\n## Host Device Environment\n{device_line}"
+        "{base_prompt}\n\n## Host Device Environment\n{device_line}"
     );
     if !cleaned.is_empty() {
         prompt.push_str(&format!(
@@ -112,6 +166,8 @@ pub struct PhantomConfig {
     pub detect_mode: String, // "auto" | "always" | "off"
     #[serde(default = "default_token_mode")]
     pub token_mode: String,  // "eco" | "balanced" | "high"
+    #[serde(default = "default_exec_mode")]
+    pub exec_mode: String,   // "human" (visible mouse/keyboard only for OS/apps) | "hybrid" (+shell/CLI tools)
     pub max_steps: usize,
     pub debug_clicks: bool,
     pub show_overlay: bool,
@@ -122,6 +178,10 @@ pub struct PhantomConfig {
 
 fn default_token_mode() -> String {
     "balanced".to_string()
+}
+
+fn default_exec_mode() -> String {
+    "human".to_string()
 }
 
 fn default_true() -> bool {
@@ -138,6 +198,7 @@ impl Default for PhantomConfig {
             vision: "auto".to_string(),
             detect_mode: "auto".to_string(),
             token_mode: "balanced".to_string(),
+            exec_mode: "human".to_string(),
             max_steps: 0, // 0 = Unlimited until goal is done
             debug_clicks: false,
             show_overlay: true,
@@ -195,6 +256,10 @@ impl PhantomConfig {
         if !token_mode.is_empty() {
             cfg.token_mode = token_mode.to_ascii_lowercase();
         }
+        let exec_mode = get("PHANTOM_EXEC_MODE");
+        if !exec_mode.is_empty() {
+            cfg.exec_mode = exec_mode.to_ascii_lowercase();
+        }
         if let Ok(n) = get("PHANTOM_MAX_STEPS").parse::<usize>() {
             if n <= 10_000 {
                 cfg.max_steps = n; // 0 = unlimited
@@ -210,7 +275,7 @@ impl PhantomConfig {
     pub fn save(&self) -> Result<(), String> {
         let env_path = crate::project_root().join(".env");
         let body = format!(
-            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_PLANNER_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_MAX_STEPS={}\nPHANTOM_ACE={}\n",
+            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_PLANNER_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_EXEC_MODE={}\nPHANTOM_MAX_STEPS={}\nPHANTOM_ACE={}\n",
             self.api_base.trim().trim_end_matches('/'),
             self.api_key.trim(),
             self.model.trim(),
@@ -218,6 +283,7 @@ impl PhantomConfig {
             self.vision.trim(),
             self.detect_mode.trim(),
             self.token_mode.trim(),
+            self.exec_mode.trim(),
             self.max_steps,
             self.ace_learning,
         );
@@ -1781,8 +1847,9 @@ where
     };
     let ui_max_steps = if unlimited { 0 } else { max_steps };
     let detect_mode = config.detect_mode.clone();
+    let human_mode = is_human_exec_mode(&config.exec_mode);
     let (img_max_w, img_quality, max_prompt_elems) = config.image_budget();
-    let system_prompt = build_system_prompt();
+    let system_prompt = build_system_prompt(&config.exec_mode);
     let mut client = LlmClient::new(config.clone())?;
 
     hands::reset_abort();
@@ -2477,7 +2544,11 @@ where
             ..Default::default()
         });
 
-        let exec_res = if kind == "read_page" {
+        let exec_res = if human_mode && is_blocked_in_human_mode(&kind) {
+            Err(Err(format!(
+                "`{kind}` is disabled in Human GUI mode! Move the real mouse and click visible icons on [Taskbar], or click the Start button on [Taskbar] and type the app name like a real human."
+            )))
+        } else if kind == "read_page" {
             let extracted = tokio::task::spawn_blocking(|| eyes::extract_active_page_text(3500))
                 .await
                 .map_err(|e| format!("read_page join error: {e}"))?;
@@ -2903,5 +2974,18 @@ mod tests {
         assert!(is_verified_native_tool("run_command"));
         assert!(!is_verified_native_tool("click"));
         assert!(!is_verified_native_tool("launch_app"));
+
+        // Human GUI mode (default) strips & blocks shell/CLI bypasses
+        assert!(is_human_exec_mode("human"));
+        assert!(!is_human_exec_mode("hybrid"));
+        assert!(is_blocked_in_human_mode("run_command"));
+        assert!(is_blocked_in_human_mode("launch_app"));
+        assert!(is_blocked_in_human_mode("fetch_url"));
+        assert!(!is_blocked_in_human_mode("click"));
+        assert!(!is_blocked_in_human_mode("type_text"));
+        assert!(!is_blocked_in_human_mode("create_docx"));
+        assert!(!SYSTEM_PROMPT_HUMAN.contains("run_command:"));
+        assert!(!SYSTEM_PROMPT_HUMAN.contains("launch_app:"));
+        assert!(SYSTEM_PROMPT_HYBRID.contains("run_command:"));
     }
 }

@@ -38,6 +38,7 @@ export interface PhantomConfig {
   vision: "auto" | "on" | "off" | string;
   detect_mode: "auto" | "always" | "off" | string;
   token_mode: "eco" | "balanced" | "high" | string;
+  exec_mode: "human" | "hybrid" | string;
   max_steps: number;
   debug_clicks: boolean;
   show_overlay: boolean;
