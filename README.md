@@ -19,9 +19,9 @@
 - **Full Human Input Suite**:
   - `click`, `double_click`, `triple_click`, `right_click`, `middle_click` — 55 ms press hold so Chromium/React/Electron never drops synthetic clicks; all support optional `"modifiers": ["ctrl" | "shift" | "alt"]`.
   - `hover` — glides without clicking to reveal hover menus/tooltips.
-  - `drag` — smooth glide to start → press & hold (`left`/`right`/`middle` + optional modifiers) → ease-in-out drag → guaranteed release even if aborted mid-drag.
+  - `drag` — smooth glide to start → 75 ms press & hold (`left`/`right`/`middle` + optional modifiers) → native-Hz hardware `SendInput` (`MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK`) drag across any resolution/multi-monitor virtual desktop (fixes Windows 11 `Snipping Tool Overlay` & DAW/canvas drags) → guaranteed release even if aborted mid-drag.
   - `scroll` — vertical (`clicks`) and horizontal (`h_clicks` via `MOUSEEVENTF_HWHEEL`), automatically clamping scroll position inside the content area (below browser tabs) and settling 240 ms after smooth-scroll.
-  - `type_text` — full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`), atomic optional target `id` (click + type + optional `press_enter`), smart single-line auto-`Ctrl+A` (ONLY on single-line inputs `< 80 px` tall like Address/Search/File Name bars or `"clear": true` — **never** wipes multi-line editors like Microsoft Word or Notepad), and automatic Win32 `CF_UNICODETEXT` clipboard paste (`Ctrl+V`) for long text (>60 chars or `"paste": true`).
+  - `type_text` — full UTF-16 `SendInput` (`KEYEVENTF_UNICODE`), atomic optional target `id` (click + type + optional `press_enter`), smart single-line auto-`Ctrl+A` (on compact single-line `Edit` inputs `<= 52 px` like Photoshop Width/Height, Address/Search/File Name bars, or `"clear": true` — **never** wipes multi-line editors like Microsoft Word, Notepad, or Notion), and automatic Win32 `CF_UNICODETEXT` clipboard paste (`Ctrl+V`) for long text (>60 chars or `"paste": true`).
   - `press_key` — single keys and combos (`win+r`, `ctrl+t`, `ctrl+w`, `ctrl+alt+1`, etc.) with optional `"repeat": N` (1–20).
 - **Safety & Protection**:
   - Global `Esc` kill switch (Win32 `GetAsyncKeyState(VK_ESCAPE)` polling every 15 ms, cancels mid-glide, mid-sleep, and mid-LLM HTTP call via `tokio::select!`; suppresses self-trigger when Phantom intentionally sends `escape`).
@@ -33,8 +33,8 @@
   - Annotates every UI element in the prompt with its normalized monitor center `@(nx,ny)` (`0..1000`) and resolves `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny` for drags) dynamically into exact physical screen pixels using the active monitor's `(left, top, width, height)`.
 - **Multi-Action `batch` Macros (`brain.rs`)**:
   - Executes up to 25 rapid clicks, keystrokes, drags, types, or waits in a **single LLM turn** (with 45 ms pacing and instant `Esc` / `FAILSAFE` abort between every sub-step).
-- **Blind-Model Silent Proxy-Fallback Guard (`brain.rs`)**:
-  - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b`) and retries up to 2× to recover the real vision pool instead of clicking blindly.
+- **Strict Blind-Model Proxy-Fallback Guard (`brain.rs`)**:
+  - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b` / `gpt-oss-20b`), backs off & retries up to 5× (~13.5 s, instant `Esc` abort), and **refuses to execute blind actions** if vision does not recover.
 
 ### 3. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
 1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:

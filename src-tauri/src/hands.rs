@@ -17,15 +17,17 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwareness, PROCESS_PER_MONITOR_DPI_AWARE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_HWHEEL,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP,
-    MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
+    KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE,
+    MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
+    MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY,
     VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F10, VK_F11, VK_F12,
     VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN,
     VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetSystemMetrics, SetCursorPos, SetProcessDPIAware, SM_CXSCREEN, SM_CYSCREEN,
+    GetCursorPos, GetSystemMetrics, SetCursorPos, SetProcessDPIAware, SM_CXSCREEN,
+    SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 use crate::capture;
@@ -445,7 +447,39 @@ pub fn click_with_modifiers(
     check_abort()
 }
 
-/// Smooth human drag-and-drop: glide to start -> press button -> ease-in-out glide to end -> release.
+/// Move mouse via hardware-level SendInput (`MOUSEEVENTF_MOVE | ABSOLUTE | VIRTUALDESK`)
+/// so Windows 11 UWP/XAML overlays (like Snipping Tool Overlay) and DAWs receive authentic drag deltas
+/// across any resolution and multi-monitor virtual desktop layout.
+fn send_mouse_move_abs(x: i32, y: i32) {
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+        let norm_x = (((x - vx) as f64 * 65535.0) / (vw - 1).max(1) as f64)
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        let norm_y = (((y - vy) as f64 * 65535.0) / (vh - 1).max(1) as f64)
+            .round()
+            .clamp(0.0, 65535.0) as i32;
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx: norm_x,
+                    dy: norm_y,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+/// Smooth human drag-and-drop: glide to start -> press button -> hardware SendInput glide -> release.
 pub fn drag(
     from_x: i32,
     from_y: i32,
@@ -478,16 +512,43 @@ pub fn drag(
         thread::sleep(Duration::from_millis(18));
     }
     send_mouse(down_flag, 0);
-    thread::sleep(Duration::from_millis(60));
+    thread::sleep(Duration::from_millis(75));
 
-    // Slightly smoother glide while dragging so UI registers drag threshold cleanly.
+    // Hardware-level SendInput glide while button is held so Windows 11 Snipping Tool Overlay,
+    // Photoshop canvases, and DAW sliders reliably register drag pointer deltas on any display.
     let drag_dur = duration_secs.unwrap_or_else(|| {
-        (adaptive_duration(from_x, from_y, to_x, to_y) * 1.25).clamp(0.25, 0.65)
+        (adaptive_duration(from_x, from_y, to_x, to_y) * 1.25).clamp(0.28, 0.70)
     });
-    let move_res = move_to(to_x, to_y, Some(drag_dur));
+    let move_res = (|| -> Result<(), HandsError> {
+        let _timer = HighResTimerGuard::new();
+        let refresh_hz = display_refresh_hz() as f64;
+        let steps = ((drag_dur * refresh_hz).round() as usize).clamp(24, 240);
+        let step_dur = Duration::from_secs_f64(drag_dur / steps as f64);
+        let start_time = Instant::now();
+        for i in 1..=steps {
+            check_abort()?;
+            check_failsafe()?;
+            let t = i as f64 / steps as f64;
+            let eased = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+            let cx = (from_x as f64 + (to_x - from_x) as f64 * eased).round() as i32;
+            let cy = (from_y as f64 + (to_y - from_y) as f64 * eased).round() as i32;
+            send_mouse_move_abs(cx, cy);
+            let target = start_time + step_dur.mul_f64(i as f64);
+            while let Some(rem) = target.checked_duration_since(Instant::now()) {
+                check_abort()?;
+                if rem > Duration::from_millis(2) {
+                    thread::sleep(rem - Duration::from_millis(1));
+                } else {
+                    std::hint::spin_loop();
+                }
+            }
+        }
+        send_mouse_move_abs(to_x, to_y);
+        Ok(())
+    })();
 
     // ALWAYS release mouse & modifiers even if Esc/FAILSAFE aborted mid-drag!
-    thread::sleep(Duration::from_millis(45));
+    thread::sleep(Duration::from_millis(75));
     send_mouse(up_flag, 0);
     for &vk in mod_vks.iter().rev() {
         thread::sleep(Duration::from_millis(15));

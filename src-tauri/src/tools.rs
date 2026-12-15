@@ -57,7 +57,22 @@ pub fn resolve_path(raw: &str, enforce_ext: Option<&str>) -> Result<PathBuf, Str
         .map(PathBuf::from)
         .ok();
 
-    let mut path = if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
+    // Expand literal %USERPROFILE% if an LLM passes an unexpanded Windows env variable
+    let expanded = if let Some(h) = &home {
+        trimmed
+            .replace("%USERPROFILE%", &h.to_string_lossy())
+            .replace("%userprofile%", &h.to_string_lossy())
+    } else {
+        trimmed.to_string()
+    };
+    let trimmed = expanded.as_str();
+
+    let mut path = if trimmed == "~" {
+        home.unwrap_or_else(default_output_dir)
+    } else if let Some(rest) = trimmed
+        .strip_prefix("~/")
+        .or_else(|| trimmed.strip_prefix("~\\"))
+    {
         home.unwrap_or_else(default_output_dir).join(rest)
     } else {
         let p = PathBuf::from(trimmed);
@@ -65,13 +80,21 @@ pub fn resolve_path(raw: &str, enforce_ext: Option<&str>) -> Result<PathBuf, Str
             p
         } else {
             let lower = trimmed.to_ascii_lowercase();
-            if lower.starts_with("desktop/")
-                || lower.starts_with("desktop\\")
-                || lower.starts_with("documents/")
-                || lower.starts_with("documents\\")
-                || lower.starts_with("downloads/")
-                || lower.starts_with("downloads\\")
-            {
+            let is_user_known_dir = [
+                "desktop",
+                "documents",
+                "downloads",
+                "pictures",
+                "music",
+                "videos",
+            ]
+            .iter()
+            .any(|&d| {
+                lower == d
+                    || lower.starts_with(&format!("{d}/"))
+                    || lower.starts_with(&format!("{d}\\"))
+            });
+            if is_user_known_dir {
                 home.unwrap_or_else(default_output_dir).join(trimmed)
             } else {
                 default_output_dir().join(trimmed)
@@ -1563,10 +1586,24 @@ pub fn focus_window(query: &str) -> Result<String, String> {
         };
 
         let wins = enumerate_top_windows();
+        let is_browser_exe = |exe: &str| {
+            let e = exe.to_ascii_lowercase();
+            matches!(
+                e.as_str(),
+                "chrome.exe" | "msedge.exe" | "firefox.exe" | "brave.exe" | "opera.exe" | "vivaldi.exe"
+            )
+        };
+        // Prioritize native desktop app matches over browser tabs whose page title happens to contain `query`
+        // (e.g. focus `Notion.exe` instead of `Notion - Google Chrome`!).
         let matched = wins
             .iter()
-            .find(|w| w.title.to_ascii_lowercase().contains(&q))
+            .find(|w| !is_browser_exe(&w.exe) && w.exe.to_ascii_lowercase().contains(&q))
+            .or_else(|| {
+                wins.iter()
+                    .find(|w| !is_browser_exe(&w.exe) && w.title.to_ascii_lowercase().contains(&q))
+            })
             .or_else(|| wins.iter().find(|w| w.exe.to_ascii_lowercase().contains(&q)))
+            .or_else(|| wins.iter().find(|w| w.title.to_ascii_lowercase().contains(&q)))
             .cloned()
             .ok_or_else(|| {
                 let sample: Vec<String> = wins

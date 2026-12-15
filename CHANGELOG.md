@@ -4,6 +4,20 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.8.2] — Benchmark Hardening: Strict Vision Guard, Hardware SendInput Drag, Native App Focus & Smart Field Clearing
+- **Strict Vision Guard — Zero Blind Actions (`brain.rs`)**:
+  - Upgraded the silent proxy-fallback detector from 2 short retries (which still executed blind `openai/gpt-oss-120b`/`gpt-oss-20b` actions!) to **5 exponential-backoff retries (~13.5 s, instant `Esc` abort)** and **hard refusal** if the proxy still returns a text-only model when vision is enabled — eliminating blind typing/clicking spirals.
+- **Hardware-Level `SendInput` Drag (`hands.rs`)**:
+  - Upgraded `hands::drag()` to move using Win32 `SendInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)` mapped over `SM_XVIRTUALSCREEN..SM_CYVIRTUALSCREEN` (any resolution, any multi-monitor layout) with 75 ms press/release holds instead of `SetCursorPos`, fixing Windows 11 `Snipping Tool Overlay` (`Win+Shift+S`), Photoshop canvases, and DAW drags.
+- **Native-App-First Window Focusing (`tools.rs`)**:
+  - Updated `focus_window()` to prioritize native desktop `.exe` / window matches (e.g. `Notion.exe`, `Photoshop.exe`) over browser tabs (`chrome.exe` whose page title happens to contain `"Notion"`).
+- **Fixed User Folder Path Resolution (`tools.rs`)**:
+  - Updated `resolve_path()` to expand `%USERPROFILE%` and resolve exact `"Desktop"`, `"Downloads"`, `"Documents"`, `"Pictures"`, `"Music"`, `"Videos"` (with or without trailing slash) under the user's home folder instead of under `Desktop\PhantomOutput\`.
+- **Smart Compact-Input Auto-Clear (`brain.rs`)**:
+  - Updated `type_text` to auto-select-all (`Ctrl+A`) on compact single-line `Edit` inputs (`height <= 52 px`, e.g. Photoshop Width/Height boxes) unless `"clear": false` is explicitly passed, preventing `1080` → `10801080` (`300000` px) while still never wiping multi-line Word/Notepad/Notion editors.
+- **Think-Before-Acting Prompt Rules (`brain.rs`)**:
+  - Added explicit verify-before-acting checks (check if Dark Mode / `1080×1080` / saved file is already done before modifying, prefer native installed apps over web versions, wait for overlays/dialogs like `Snipping Tool Overlay` before acting, restrict `batch` away from rich dynamic editors like Notion).
+
 ## [v0.8.1] — Mouse-First Rule & Individual Menu-Bar OCR Word Splitting
 - **Mouse-First UI Rule (`rules.md`, `brain.rs`, `playbook.md`)**:
   - Prioritizes clicking visible UI menus, buttons, and icons with the mouse over guessing app-specific keyboard shortcuts; restricts `press_key` to universal shortcuts (`ctrl+t`, `ctrl+w`, `ctrl+c`, `ctrl+v`, `enter`, `escape`, `space`).

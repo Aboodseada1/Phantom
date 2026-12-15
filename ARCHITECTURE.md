@@ -56,7 +56,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
   - Hybrid frame pacing: sleeps until `rem <= 2ms`, then `spin_loop()` for sub-millisecond accuracy on 120–360 Hz displays.
 - **Click & Drag Reliability**:
   - `55 ms` mouse press hold prevents Chromium/React/Electron input coalescing.
-  - `drag()` guarantees releasing held buttons and modifier keys even if `Esc` or `FAILSAFE` aborts mid-drag.
+  - `drag()` uses hardware-level `SendInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK)` over `SM_XVIRTUALSCREEN..SM_CYVIRTUALSCREEN` (any resolution / multi-monitor setup) with 75 ms press/release holds so Windows 11 UWP overlays (`Snipping Tool Overlay`), Photoshop, and DAWs receive authentic pointer drag deltas, and guarantees releasing held buttons/modifiers even if `Esc` or `FAILSAFE` aborts mid-drag.
   - `paste_text()` writes UTF-16 to Win32 clipboard (`CF_UNICODETEXT`) and fires `Ctrl+V` for long text (>60 chars or `paste: true`).
 - **Safety**:
   - Dedicated `phantom-esc-killswitch` thread polls `GetAsyncKeyState(VK_ESCAPE)` every 15 ms; synthetic `press_key("escape")` sets a suppression window (450 ms before + 250 ms after release).
@@ -76,7 +76,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 - **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
 
 ### 5. `tools.rs` — Native Power Tools Engine (14 Built-In Tools)
-- **OS Window & App Control**: `list_windows` (`EnumWindows` + `QueryFullProcessImageNameW`), `focus_window` (`SW_RESTORE` + `AttachThreadInput` + `SetForegroundWindow`), `launch_app` (`ShellExecuteW`).
+- **OS Window & App Control**: `list_windows` (`EnumWindows` + `QueryFullProcessImageNameW`), `focus_window` (prioritizes native desktop `.exe`/window matches over browser tabs, then `SW_RESTORE` + `AttachThreadInput` + `SetForegroundWindow`), `launch_app` (`ShellExecuteW`). Also expands `%USERPROFILE%` and resolves `Desktop`, `Downloads`, `Documents`, `Pictures`, `Music`, `Videos` cleanly in `resolve_path`.
 - **Safe Shell Runner**: `run_command` executes PowerShell (Windows) / `sh` (Unix) with `CREATE_NO_WINDOW`, live `Esc` abort polling, timeout (2–120 s), 6,000-char stdout/stderr capture, and destructive-command blocklist.
 - **Headless Web & Downloads**: `fetch_url` (HTML-to-clean-text extractor via `reqwest`, up to 16,000 chars) and `download_file` (direct verified HTTP(S) download into `Downloads` or custom path).
 - **Filesystem & Archives**: `list_dir` (sorted directory listing with human-readable sizes) and `unzip_file` (Zip Slip-safe `.zip` extractor).
@@ -87,7 +87,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 - **Zero Artificial Delays**: Only a 60 ms OS input flush after normal actions (240 ms after `scroll` so smooth-scroll finishes before UIA capture). The LLM's own thinking time + explicit `wait` actions drive pacing.
 - **Resolution-Independent `0..1000` Coordinates**: Every element in the prompt carries `@(nx,ny)`, and `resolve_point_fields()` dynamically projects `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny`) onto `obs.summary.monitor` `(left, top, width, height)`.
 - **`batch` Multi-Action Macros**: Runs up to 25 sub-actions in one LLM turn with 45 ms inter-step pacing and instant `Esc`/`FAILSAFE` abort checks.
-- **Blind-Model Silent Proxy-Fallback Guard**: Inside `LlmClient::chat()`, detects when a proxy silently routes a vision request to a known text-only model (`openai/gpt-oss-120b`, etc.) and retries up to 2× with 850 ms abortable delay to recover the real vision pool; bumped `max_tokens` to `1400` for rich JSON tool payloads.
+- **Strict Blind-Model Proxy-Fallback Guard**: Inside `LlmClient::chat()`, detects when a proxy silently routes a vision request to a known text-only model (`openai/gpt-oss-120b`, `gpt-oss-20b`, etc.), retries up to 5× with abortable exponential backoff (~13.5 s), and refuses to execute blind actions if vision doesn't recover; bumped `max_tokens` to `1400` for rich JSON tool payloads.
 - **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) — never wiping multi-line Word/Notepad documents.
 - **Incremental Write Loop Exemption**: Consecutive `write_file` calls include a content length + prefix fingerprint in the repeat-action signature so writing sequential book chapters never trips a false `LOOP WARNING`.
 - **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.

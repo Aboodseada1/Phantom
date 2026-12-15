@@ -43,7 +43,7 @@ Actions:
 10. {"thought": "...", "action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
     (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"nx"/"ny" optional.)
 11. {"thought": "...", "action": "batch", "steps": [{"action": "click", "nx": 465, "ny": 192}, {"action": "press_key", "combo": "space"}]}
-    (Multi-action macro! Executes up to 25 rapid clicks/keys/drags/types/waits in ONE turn — ideal for toggling multiple sequencer buttons, filling multi-field forms, or chaining shortcuts!)
+    (Multi-action macro for predictable fixed buttons like Calculator digits or sequencer steps — DO NOT use `batch` in rich editors like Notion or multi-field dialogs where focus shifts!)
 12. {"thought": "...", "action": "read_page"}
     (Extracts all readable text from the current browser/app document into your next prompt — does NOT work on graphics-only DAWs; you already see the live annotated screenshot every step!)
 13. {"thought": "...", "action": "list_windows"}
@@ -91,7 +91,14 @@ You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (t
 All fields inside `"memory"` are optional; include only what changed.
 
 Core Guidelines:
-- Keep "thought" brief (1 short sentence).
+- THINK & VERIFY BEFORE MOVING THE MOUSE:
+  - Before EVERY action, carefully read the screenshot AND `Active window`!
+  - Check if the desired state is ALREADY true before changing anything: e.g., if the user asked for Dark Mode and Windows is ALREADY in Dark Mode, tell them immediately (`done`); if Photoshop's New Document dialog ALREADY shows `1080` × `1080` px, do NOT re-type `1080` — just click `Create`! If a file is ALREADY saved (no `*` unsaved asterisk in title bar and verified on disk), do NOT type into the document again!
+  - NEVER drag or type into a window/overlay that hasn't appeared yet! After `Win+Shift+S`, `launch_app`, or clicking `Save as` / `New file`, verify the expected window (`Snipping Tool Overlay`, `Save as`, `New Document`) is actually the `Active window` — if not, `wait` 1.5s first!
+  - Clean up temporary tabs/windows YOU created once verified & saved, while never closing the user's pre-existing windows or tabs.
+- Prefer Native Installed Apps Over Web Versions:
+  - When asked to use an app (Notion, Photoshop, FL Studio, Spotify, Word, Calculator, etc.), check `[Taskbar]` and `focus_window` / `launch_app` FIRST! Only open a website in Chrome if no desktop app is installed/running.
+- Keep "thought" concise but deliberate (1-2 short sentences verifying what you see right now before choosing the action).
 - You can target ANY numbered element by "id" (UIA, [Taskbar], [Vision], [Icon], [OCR]).
 - Waiting & Loading Awareness:
   - There is NO artificial delay between your actions — YOU decide when to wait!
@@ -432,12 +439,11 @@ impl LlmClient {
         let expecting_vision = has_image_content(&messages) && self.config.wants_vision();
 
         // Resilient retry loop for multi-hour tasks (transient 429/5xx/network hiccups
-        // + blind-model silent proxy-fallback detection when vision was requested).
+        // + STRICT blind-model proxy-fallback guard when vision was requested).
         let mut last_err = String::new();
-        let mut best_result: Option<(String, String, TokenUsage)> = None;
-        let mut blind_retries = 0u32;
+        let mut blind_model_seen: Option<String> = None;
 
-        for attempt in 0..4u32 {
+        for attempt in 0..5u32 {
             if hands::is_aborted() {
                 return Err(HandsError::Aborted.to_string());
             }
@@ -476,15 +482,18 @@ impl LlmClient {
                             last_err = format!("Empty model response: {text}");
                             continue;
                         }
-                        // Guard: if a proxy silently downgraded a vision request to a known
-                        // text-only model (e.g. openai/gpt-oss-120b), retry up to 2x to regain vision!
-                        if expecting_vision
-                            && is_known_text_only_model(&used)
-                            && blind_retries < 2
-                        {
-                            blind_retries += 1;
-                            best_result = Some((content, used, usage));
-                            let end = Instant::now() + Duration::from_millis(850);
+                        // STRICT Vision Guard: if an API proxy silently downgraded a vision call
+                        // to a BLIND text-only model (e.g. openai/gpt-oss-120b / gpt-oss-20b),
+                        // NEVER execute its blind guess! Back off & retry until vision returns.
+                        if expecting_vision && is_known_text_only_model(&used) {
+                            blind_model_seen = Some(used);
+                            let wait_ms = match attempt {
+                                0 => 1500,
+                                1 => 2500,
+                                2 => 4000,
+                                _ => 5500,
+                            };
+                            let end = Instant::now() + Duration::from_millis(wait_ms);
                             while Instant::now() < end {
                                 if hands::is_aborted() {
                                     return Err(HandsError::Aborted.to_string());
@@ -514,7 +523,7 @@ impl LlmClient {
                     // Retry transient rate-limit / server errors with exponential backoff
                     if code == 429 || code >= 500 {
                         last_err = format!("HTTP {status}: {text}");
-                        let backoff_ms = 1200u64 * (1u64 << attempt);
+                        let backoff_ms = 1200u64 * (1u64 << attempt.min(3));
                         let end = Instant::now() + Duration::from_millis(backoff_ms);
                         while Instant::now() < end {
                             if hands::is_aborted() {
@@ -528,7 +537,7 @@ impl LlmClient {
                 }
                 Err(e) => {
                     last_err = format!("LLM request failed: {e}");
-                    let backoff_ms = 1200u64 * (1u64 << attempt);
+                    let backoff_ms = 1200u64 * (1u64 << attempt.min(3));
                     let end = Instant::now() + Duration::from_millis(backoff_ms);
                     while Instant::now() < end {
                         if hands::is_aborted() {
@@ -540,8 +549,11 @@ impl LlmClient {
             }
         }
 
-        if let Some(res) = best_result {
-            return Ok(res);
+        if let Some(blind) = blind_model_seen {
+            return Err(format!(
+                "API proxy downgraded vision model {:?} to blind text-only model {:?} (5 attempts). Refused to act blindly — retry in a moment or switch to a dedicated vision API in Settings.",
+                self.config.model, blind
+            ));
         }
         Err(last_err)
     }
@@ -1338,24 +1350,31 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             if let Some((x, y)) = resolve_target(action, obs).map_err(Err)? {
                 hands::click(Some(x), Some(y), None).or_else(map_h)?;
                 hands::sleep_abortable(Duration::from_millis(120)).or_else(map_h)?;
-                // Only auto-select-all on SINGLE-LINE inputs (e.g. Address/Search/File name bars, height < 80px),
-                // NEVER on multi-line editors like Microsoft Word ("Page N content"), Notepad, or code editors!
-                let should_select_all = action["clear"].as_bool().unwrap_or(false)
-                    || action
+                // Smart single-line auto-clear:
+                // - Respect explicit `"clear": true/false` when provided.
+                // - Otherwise auto-Ctrl+A on SINGLE-LINE fields (e.g. Address/Search/File name bars
+                //   or dialog inputs like Photoshop Width/Height with height <= 52px), while NEVER
+                //   wiping multi-line document editors like Word ("Page N content"), Notepad, or Notion!
+                let should_select_all = match action.get("clear").and_then(|v| v.as_bool()) {
+                    Some(explicit) => explicit,
+                    None => action
                         .get("id")
                         .and_then(|v| v.as_u64())
                         .and_then(|id| obs.get_element(id as usize))
                         .map(|el| {
                             let height = (el.rect[3] - el.rect[1]).abs();
                             let name_l = el.name.to_ascii_lowercase();
+                            let is_compact_input = height > 0 && height <= 52;
                             let is_single_line = height > 0 && height < 80;
                             let is_bar = name_l.contains("address")
                                 || name_l.contains("search")
                                 || name_l.contains("file name")
                                 || name_l.contains("open:");
-                            is_single_line && (is_bar || el.kind == "ComboBox")
+                            (el.kind == "Edit" && is_compact_input)
+                                || (is_single_line && (is_bar || el.kind == "ComboBox"))
                         })
-                        .unwrap_or(false);
+                        .unwrap_or(false),
+                };
                 if should_select_all {
                     hands::press_key("ctrl+a").or_else(map_h)?;
                     hands::sleep_abortable(Duration::from_millis(50)).or_else(map_h)?;
