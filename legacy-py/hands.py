@@ -1,4 +1,4 @@
-"""Stage 1: Phantom's hands — visible cursor gliding, clicking, typing, and kill switch."""
+"""Stage 1: Phantom's hands - visible cursor gliding, clicking, typing, and kill switch."""
 
 from __future__ import annotations
 

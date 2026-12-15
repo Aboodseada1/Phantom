@@ -1,4 +1,4 @@
-"""Stage 3: Phantom's brain — OpenAI-compatible LLM client and observe->act agent loop."""
+"""Stage 3: Phantom's brain - OpenAI-compatible LLM client and observe->act agent loop."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ Rules:
   1. First check if the target app is already the active window.
   2. Next check the UI elements tagged `[Taskbar]` at the bottom of the screen (e.g. `Button "Google Chrome - 1 running window pinned" [Taskbar]` or `Button "Notepad - 1 running window" [Taskbar]`). If the app is on the taskbar, CLICK its taskbar button directly!
   3. ONLY fall back to Start menu or `win+r` if the app is NOT active and NOT on the taskbar.
-- If the active window warning says it is ELEVATED (Administrator) and Phantom is NOT running as Admin, Windows blocks clicks inside that window — either switch away (click a taskbar app) if your goal is elsewhere, or return `"fail"` explaining the user must run Phantom as Administrator to control that elevated app.
+- If the active window warning says it is ELEVATED (Administrator) and Phantom is NOT running as Admin, Windows blocks clicks inside that window - either switch away (click a taskbar app) if your goal is elsewhere, or return `"fail"` explaining the user must run Phantom as Administrator to control that elevated app.
 - Prefer clicking visible UI elements by "id" over typing blind shortcuts unless a shortcut is clearly cleaner (like `ctrl+t` inside an already-open browser or `enter` after typing into a search bar).
 - Never repeat the exact same failed action; try another control or approach.
 - Only return "done" after verifying on screen that the goal is actually achieved.
@@ -301,7 +301,7 @@ def _build_user_prompt(
 
     hist_block = "\n".join(history[-8:]) if history else "(none yet)"
     elev_note = (
-        "\nWARNING: Active window is ELEVATED (Administrator) while Phantom is NOT Admin — "
+        "\nWARNING: Active window is ELEVATED (Administrator) while Phantom is NOT Admin - "
         "Windows UIPI will block clicks/keys inside this window (Taskbar clicks still work).\n"
         if obs.needs_elevation
         else ""

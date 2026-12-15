@@ -32,7 +32,7 @@ impl TaskMemory {
             notes: Vec::new(),
             current_focus: "Analyzing initial state and creating task plan".into(),
             next_up: String::new(),
-            progress: "0% — starting".into(),
+            progress: "0% - starting".into(),
             steps_taken: 0,
         };
         mem.save();

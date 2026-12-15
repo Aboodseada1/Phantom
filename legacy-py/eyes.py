@@ -1,4 +1,4 @@
-"""Stage 2: Phantom's eyes — UIA control inspection, mss capture, and PIL annotation."""
+"""Stage 2: Phantom's eyes - UIA control inspection, mss capture, and PIL annotation."""
 
 from __future__ import annotations
 

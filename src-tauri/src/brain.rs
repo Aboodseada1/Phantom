@@ -34,7 +34,7 @@ Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
   type_text: text, optional id, press_enter (bool), clear (bool; compact Edit boxes <=52px auto-clear; multi-line editors never auto-clear)
   press_key: combo (e.g. "ctrl+t","ctrl+s","enter","escape","space"), optional repeat (1-20)
   scroll: clicks (-down/+up), h_clicks, optional id/nx/ny
-  batch: steps (max 8 actions; aborts if foreground window changes; fixed buttons only — NEVER in rich editors/dialogs)
+  batch: steps (max 8 actions; aborts if foreground window changes; fixed buttons only - NEVER in rich editors/dialogs)
 - Native Tools (PREFER over GUI when faster/cleaner):
   screenshot: path (default Pictures/Screenshots/phantom.png), optional region [nx1,ny1,nx2,ny2]
   read_page (reads browser/app text) | list_windows | focus_window (query; native apps beat browser tabs)
@@ -50,14 +50,14 @@ Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
 Optional "memory" delta on any action (zero extra calls): {"plan":[...],"completed":"...","add_note":"...","current_focus":"...","next":"...","progress":"..."}
 
 Rules:
-1. If "check" is "no" or NO VISIBLE CHANGE, you MUST change approach — NEVER repeat the same failed action.
+1. If "check" is "no" or NO VISIBLE CHANGE, you MUST change approach - NEVER repeat the same failed action.
 2. Check state cheaply FIRST (`run_command`, `list_windows`, `val="..."` on Edit boxes). If already satisfied (e.g. Dark Mode already on, PS already 1080x1080), skip redundant edits or return `done`.
 3. Tool priority: native tool/CLI > universal shortcuts (`ctrl+s`,`ctrl+t`,`ctrl+w`,`ctrl+c`,`ctrl+v`) > visible mouse menus/buttons. NEVER guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file, NEVER press shift+ctrl+m!).
 4. Installed desktop apps FIRST (`Get-StartApps | ? Name -like '*App*'`, `launch_app "shell:AppsFolder\<AppID>"`, `[Taskbar]`, `focus_window`) before Chrome web versions.
-5. File Explorer navigation: click sidebar item or type full absolute path (`C:\Users\...\Desktop`) in Address Bar — NOT relative "Desktop" or breadcrumb split-buttons.
+5. File Explorer navigation: click sidebar item or type full absolute path (`C:\Users\...\Desktop`) in Address Bar - NOT relative "Desktop" or breadcrumb split-buttons.
 6. Calculator: type full expression once (`"25*4+7="` or `"25*4+7"` + `press_enter:true`). Rich editors (Notion/Docs): type ONE line, Enter, verify screenshot, repeat.
 7. Screenshots: use native `screenshot` tool unless explicitly asked to test `Win+Shift+S`. Always wait if an expected overlay/dialog isn't active yet.
-8. Windows YOU launched (`Windows YOU launched`) and tabs YOU opened are YOURS — close them cleanly when finished; NEVER close/overwrite user windows or tabs.
+8. Windows YOU launched (`Windows YOU launched`) and tabs YOU opened are YOURS - close them cleanly when finished; NEVER close/overwrite user windows or tabs.
 9. Downloads: wait 2-3s for Save/IDM dialog or verify new file in `Downloads folder` before `done`.
 10. Never return `done` without evidence in CURRENT screenshot/tool output (verify created files with `list_dir`). A strict QA verifier checks every `done`.
 11. If active window is ELEVATED while Phantom is not Admin, return `fail` telling user to click 'Run as Admin'."##;
@@ -88,7 +88,7 @@ fn build_system_prompt() -> String {
     );
     if !cleaned.is_empty() {
         prompt.push_str(&format!(
-            "\n\n## User Rules (HIGHEST PRIORITY — MUST FOLLOW STRICTLY)\n{}",
+            "\n\n## User Rules (HIGHEST PRIORITY - MUST FOLLOW STRICTLY)\n{}",
             cleaned.join("\n")
         ));
     }
@@ -469,7 +469,7 @@ impl LlmClient {
                     // IMPORTANT: On load-balanced proxies (like aaseada.com), exceeding the vision model's
                     // per-request token limit (~6K tok) causes the proxy to route to a text-only fallback
                     // (gpt-oss-120b) which rejects `image_url` with HTTP 400 "content must be a string"!
-                    // If vision was expected on a known vision model, NEVER permanently kill vision —
+                    // If vision was expected on a known vision model, NEVER permanently kill vision -
                     // shrink the text part inside `payload` and retry WITH the screenshot intact!
                     if lower.contains("content must be a string") && has_image_content(&messages) {
                         if expecting_vision {
@@ -530,7 +530,7 @@ impl LlmClient {
 
         if let Some(blind) = blind_model_seen {
             return Err(format!(
-                "API proxy downgraded vision model {:?} to blind text-only model {:?} (5 attempts). Refused to act blindly — retry in a moment or switch to a dedicated vision API in Settings.",
+                "API proxy downgraded vision model {:?} to blind text-only model {:?} (5 attempts). Refused to act blindly - retry in a moment or switch to a dedicated vision API in Settings.",
                 self.config.model, blind
             ));
         }
@@ -773,7 +773,7 @@ impl RunLogger {
 
         let mut text = String::new();
         text.push_str(&format!(
-            "=== PHANTOM RUN {} ===\nGoal   : {}\nModel  : {} (detect={}, dry_run={})\nTokens : {}\nStatus : {} — {}\n\n",
+            "=== PHANTOM RUN {} ===\nGoal   : {}\nModel  : {} (detect={}, dry_run={})\nTokens : {}\nStatus : {} - {}\n\n",
             self.data.run_id,
             self.data.goal,
             self.data.model,
@@ -1048,7 +1048,7 @@ fn build_user_prompt(
     };
 
     let elev_warn = if s.needs_elevation {
-        "\nWARNING: Active window is ELEVATED (Administrator) while Phantom is NOT Admin — Windows UIPI blocks ALL mouse/keyboard input while this window is focused!\n"
+        "\nWARNING: Active window is ELEVATED (Administrator) while Phantom is NOT Admin - Windows UIPI blocks ALL mouse/keyboard input while this window is focused!\n"
     } else {
         ""
     };
@@ -2154,7 +2154,7 @@ where
                 .as_str()
                 .unwrap_or("Goal completed.")
                 .to_string();
-            let summary = format!("Done in {step} steps — {raw_summary}");
+            let summary = format!("Done in {step} steps - {raw_summary}");
             logger.record_step(RunStepLog {
                 step,
                 window_title: obs.summary.window_title.clone(),
@@ -2456,7 +2456,7 @@ where
                                 }
                             }
                             last_read_text = Some(format!(
-                                "launch_app opened these windows (YOU OWN THEM — close when finished):\n{}",
+                                "launch_app opened these windows (YOU OWN THEM - close when finished):\n{}",
                                 new_wins.join("\n")
                             ));
                         }
@@ -2484,7 +2484,7 @@ where
         match exec_res {
             Ok(summary) => {
                 consecutive_errors = 0;
-                // Patch 2: Honest history — never tell the model an action "worked" before verifying the next screenshot!
+                // Patch 2: Honest history - never tell the model an action "worked" before verifying the next screenshot!
                 let hist_line = if expected.is_empty() {
                     format!(
                         "Step {step}: {desc} [{summary}] -> executed (effect UNVERIFIED until you check the next screenshot)"
@@ -2587,7 +2587,7 @@ where
             }
         }
 
-        // No artificial delay between actions — only a tiny 60ms OS input flush;
+        // No artificial delay between actions - only a tiny 60ms OS input flush;
         // the LLM's natural thinking latency + its own explicit `wait` actions handle pacing.
         if let Err(he) = tokio::task::spawn_blocking(|| {
             hands::sleep_abortable(Duration::from_millis(60))

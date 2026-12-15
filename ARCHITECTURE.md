@@ -39,7 +39,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 
 ## Module Breakdown
 
-### 1. `device.rs` — Cross-Platform-Ready Device Profiler
+### 1. `device.rs` - Cross-Platform-Ready Device Profiler
 - **First-Run Probe & Cache**: `DeviceProfile::get()` checks in-memory cache → `device.json` (validating OS match & valid fields) → falls back to `DeviceProfile::rescan()`.
 - **Windows Probes**:
   - OS & Build: Registry `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuildNumber` (≥22000 → Windows 11).
@@ -48,7 +48,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
   - GPU & Displays: `EnumDisplayDevicesW` (prefers discrete NVIDIA/AMD GPU names when multiple adapters exist) + `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` for every active monitor's `(left, top, width, height, dmDisplayFrequency)`.
 - **Linux / macOS Readiness**: Isolated behind `#[cfg(target_os = "windows")]` / `#[cfg(not(target_os = "windows"))]` so macOS/Linux probes plug straight in without touching downstream modules.
 
-### 2. `hands.rs` — Native-Hz Bézier Input & Safety
+### 2. `hands.rs` - Native-Hz Bézier Input & Safety
 - **DPI**: `SetProcessDpiAwareness(PROCESS_PER_MONITOR_DPI_AWARE)` once at startup.
 - **Native-Hz Motion**:
   - Reads `DeviceProfile::get().primary_refresh_hz`.
@@ -64,19 +64,19 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
   - `check_failsafe()` aborts if cursor enters `(0..=1, 0..=1)`.
   - Post-glide UIPI check returns `HandsError::BlockedByElevation` if cursor moved `<4 px` on a `>45 px` target move.
 
-### 3. `capture.rs` — Multi-Monitor Capture & Rendering
+### 3. `capture.rs` - Multi-Monitor Capture & Rendering
 - `EnumDisplayMonitors` + `GetMonitorInfoW` enumerates all monitors with negative/positive virtual desktop offsets.
 - `BitBlt` + top-down 32-bit `GetDIBits` captures 2560×1440 in ~12 ms and strictly cleans up `SelectObject` / `DeleteObject` / `DeleteDC` / `ReleaseDC`.
 - `ab_glyph` renders anti-aliased Segoe UI Bold labels onto vivid red (UIA/Taskbar) and orange-red (Vision/OCR/Icon) bounding boxes whose stroke thickness (`1..3 px`) and font size scale proportionally to display resolution.
 - Draws subtle 14%-alpha `100..900` normalized coordinate dotted gridlines and dark-pill top/left edge rulers onto every annotated screenshot (`debug/annotated.png`) so VLMs can pinpoint unboxed areas accurately on any display size (720p, 1080p, 1440p, 4K, ultrawide, and negative-offset multi-monitor setups).
 
-### 4. `eyes.rs` & `vision.rs` — 3-Layer Hybrid Vision
+### 4. `eyes.rs` & `vision.rs` - 3-Layer Hybrid Vision
 - **Layer 1 (`eyes.rs`)**: COM `IUIAutomation` uses a native C++ `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across 15 clickable control types (capped at 800 elements) on the foreground window + `Shell_TrayWnd`/`Shell_SecondaryTrayWnd`. Reads `UIA_ValueValuePropertyId` (`val="..."`) on `Edit`/`ComboBox`/`Slider` controls (plus `read_focused_value()` after `type_text`), checks `TokenElevation`, busy cursor, browser `"Stop"` loading button, computes a 384×216 raw grayscale thumbnail (`raw_thumb`) for visual diffing, and implements `extract_active_page_text()` (`read_page`).
 - **Layer 2 (`vision.rs`)**: Windows 11 Native WinRT `OcrEngine` (~50–65 ms offline). Explicitly calls `sbmp.Close()` after recognition, and splits horizontal top-14% app menu bars into individual clickable `MenuItem` word boxes (protected from OmniParser container re-merging) so clicking `FILE`/`EDIT`/`VIEW` in custom-drawn apps (FL Studio, Photoshop, After Effects) hits dead-center on any resolution.
 - **Layer 3 (`vision.rs`)**: `ort` (`2.0.0-rc.10`) runs `models/omniparser_v2_icon_detect.onnx` (640×640 letterbox YOLOv8, 6 intra-op threads, NumPy-style NMS, ~130 ms) **in parallel** with WinRT OCR via `std::thread::scope`.
 - **Auto Trigger**: Activates Layers 2+3 when `needs_elevation`, `< 10` UIA elements, `< 4%` interior UIA coverage, or `< 5` UIA controls below `win_top + 165px` (catching empty browser viewports/modals/countdowns).
 
-### 5. `tools.rs` — Native Power Tools Engine (15 Built-In Tools)
+### 5. `tools.rs` - Native Power Tools Engine (15 Built-In Tools)
 - **OS Window, Screenshot & App Control**: `screenshot` (full screen or normalized `0..1000` region PNG), `list_windows` (`EnumWindows` + `QueryFullProcessImageNameW`), `focus_window` (prioritizes native desktop `.exe`/window matches over browser tabs, then `SW_RESTORE` + `AttachThreadInput` + `SetForegroundWindow`), `launch_app` (`ShellExecuteW`). Also expands `%USERPROFILE%` and resolves `Desktop`, `Downloads`, `Documents`, `Pictures`, `Music`, `Videos` cleanly in `resolve_path`.
 - **Safe Shell Runner**: `run_command` executes PowerShell (Windows) / `sh` (Unix) with `CREATE_NO_WINDOW`, live `Esc` abort polling, timeout (2–120 s), 6,000-char stdout/stderr capture, and destructive-command blocklist.
 - **Headless Web & Downloads**: `fetch_url` (HTML-to-clean-text extractor via `reqwest`, up to 16,000 chars) and `download_file` (direct verified HTTP(S) download into `Downloads` or custom path).
@@ -84,7 +84,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 - **Documents & Publishing**: Shared Markdown AST powering pure-Rust OOXML `create_docx` (`zip` deflate, cover page, styles, tables, chapter page breaks, `source_md` compilation) and headless Edge/Chrome `create_pdf`, plus `write_file`, `read_file`, and `open_file`.
 - **Studio MIDI (`create_midi`)**: Pure-Rust SMF Format 1 (480 TPQN) binary MIDI encoder with tempo/time-sig track, multi-channel tracks, note-name parsing (`"C2"`, `"F#1"`), GM drum channel 9, and `loop_beats`/`total_beats` auto-tiling for exact-duration tracks.
 
-### 6. `brain.rs`, `memory.rs`, `playbook.rs` — Agent Brain & Learning
+### 6. `brain.rs`, `memory.rs`, `playbook.rs` - Agent Brain & Learning
 - **Zero Artificial Delays**: Only a 60 ms OS input flush after normal actions (240 ms after `scroll` so smooth-scroll finishes before UIA capture). The LLM's own thinking time + explicit `wait` actions drive pacing.
 - **Resolution-Independent `0..1000` Coordinates**: Every element in the prompt carries `@(nx,ny)`, and `resolve_point_fields()` dynamically projects `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny`) onto `obs.summary.monitor` `(left, top, width, height)`.
 - **`batch` Multi-Action Macros**: Runs up to **8** sub-actions in one LLM turn with 45 ms inter-step pacing, instant `Esc`/`FAILSAFE` abort checks, and automatic mid-batch abort if `eyes::active_window_title()` changes.
@@ -95,8 +95,8 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
   - Skeptical QA Verifier intercepts `done` (max 2 rejections, skipped on `dry_run`), checking screenshot + UI elements + recent tool outcomes + Downloads status + `owned_windows`.
   - `launch_app` diffs `list_windows()` before/after an `Esc`-abortable 1.5 s settle and persists newly opened windows in `owned_windows`.
   - Optional `planner_model` (`chat_with_model` override) engages automatically on Step 1, `idle_streak >= 2`, or `consecutive_errors >= 2`.
-- **Strict Blind-Model Proxy-Fallback Guard & Vision Token Ceiling Protection**: Compact `SYSTEM_PROMPT` + lean element budgets (`eco`: 50, `balanced`: 75 @ 1152 px, `high`: 120 @ 1440 px) keep vision prompts safely under ~5.5K tokens so proxies never drop vision to text-only fallbacks. If a proxy still returns `"content must be a string"` or a known text-only model (`openai/gpt-oss-120b`, `gpt-oss-20b`), `LlmClient::chat_with_model()` never disables `vision_supported` — it shrinks text (`shrink_user_text_in_payload`), retries up to 5× with abortable backoff, and refuses blind actions. `extract_json()` also automatically unwraps nested `"action": {"action": "...", ...}` objects.
-- **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) — never wiping multi-line Word/Notepad documents.
+- **Strict Blind-Model Proxy-Fallback Guard & Vision Token Ceiling Protection**: Compact `SYSTEM_PROMPT` + lean element budgets (`eco`: 50, `balanced`: 75 @ 1152 px, `high`: 120 @ 1440 px) keep vision prompts safely under ~5.5K tokens so proxies never drop vision to text-only fallbacks. If a proxy still returns `"content must be a string"` or a known text-only model (`openai/gpt-oss-120b`, `gpt-oss-20b`), `LlmClient::chat_with_model()` never disables `vision_supported` - it shrinks text (`shrink_user_text_in_payload`), retries up to 5× with abortable backoff, and refuses blind actions. `extract_json()` also automatically unwraps nested `"action": {"action": "...", ...}` objects.
+- **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) - never wiping multi-line Word/Notepad documents.
 - **Incremental Write Loop Exemption**: Consecutive `write_file` calls include a content length + prefix fingerprint in the repeat-action signature so writing sequential book chapters never trips a false `LOOP WARNING`.
 - **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.
 - **TaskMemory (`memory.rs`)**: Piggybacks optional `"memory"` updates in action JSON and writes `memory/latest_memory.json` + `memory/task_<id>.json`.
@@ -124,10 +124,10 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 | `test_hands_notepad` | `debug_clicks` | `String` | Stage 1 visible glide & Notepad test |
 
 ### Events (`listen`)
-- `phantom://event` (`StepEvent`) — Live lifecycle/step feed (`started`, `observing`, `thinking`, `acting`, `finished`, `aborted`, `error`) + token counts + latest observation & memory.
-- `phantom://hud` (`HudState`) — Updates fullscreen spotlight perimeter aura state.
-- `phantom://cursor` (`CursorPayload`) — Streams physical `(x, y)` at native display Hz to the spotlight overlay.
-- `phantom://ace` (`AceUpdateSummary`) — Notifies UI when background ACE reflection evolves `playbook.md`.
+- `phantom://event` (`StepEvent`) - Live lifecycle/step feed (`started`, `observing`, `thinking`, `acting`, `finished`, `aborted`, `error`) + token counts + latest observation & memory.
+- `phantom://hud` (`HudState`) - Updates fullscreen spotlight perimeter aura state.
+- `phantom://cursor` (`CursorPayload`) - Streams physical `(x, y)` at native display Hz to the spotlight overlay.
+- `phantom://ace` (`AceUpdateSummary`) - Notifies UI when background ACE reflection evolves `playbook.md`.
 
 ---
 

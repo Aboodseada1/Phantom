@@ -1,0 +1,44 @@
+/* Phantom Official Design Tokens v1.0 */
+:root {
+  /* Prism Spectrum (sampled directly from phantom-logo.png) */
+  --phantom-azure: #0c78e4;
+  --phantom-teal: #309ca8;
+  --phantom-mint: #3cc06c;
+  --phantom-amber: #f0a83c;
+  --phantom-coral: #f06c54;
+  --phantom-indigo: #5454cc;
+  --phantom-cursor-ink: #181818;
+  --phantom-cursor-light: #f8fafc;
+
+  /* Surfaces */
+  --phantom-bg-dark: #07090f;
+  --phantom-surface-dark: #10141d;
+  --phantom-border-dark: rgba(255, 255, 255, 0.09);
+  --phantom-bg-light: #f8fafc;
+  --phantom-surface-light: #ffffff;
+  --phantom-border-light: rgba(15, 23, 42, 0.1);
+
+  /* Semantic Agent States */
+  --phantom-state-scanning: #0c78e4;
+  --phantom-state-thinking: #5454cc;
+  --phantom-state-verifying: #309ca8;
+  --phantom-state-doing: #f0a83c;
+  --phantom-state-done: #3cc06c;
+  --phantom-state-error: #f06c54;
+
+  /* Signature Prism Gradient */
+  --phantom-prism-gradient: linear-gradient(
+    90deg,
+    #0c78e4 0%,
+    #309ca8 20%,
+    #3cc06c 40%,
+    #f0a83c 62%,
+    #f06c54 80%,
+    #5454cc 100%
+  );
+
+  /* Typography */
+  --phantom-font-display: "Segoe UI Variable Display", "Inter", "Segoe UI", system-ui, sans-serif;
+  --phantom-font-body: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --phantom-font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+}

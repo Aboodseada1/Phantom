@@ -1,0 +1,57 @@
+{
+  "brand": {
+    "name": "Phantom",
+    "tagline": "Native Rust autonomous desktop agent that sees any screen, glides your real cursor at native refresh rate, and executes multi-hour desktop workflows.",
+    "version": "1.0.0"
+  },
+  "color": {
+    "prism": {
+      "azure": "#0C78E4",
+      "teal": "#309CA8",
+      "mint": "#3CC06C",
+      "amber": "#F0A83C",
+      "coral": "#F06C54",
+      "indigo": "#5454CC",
+      "cursorInk": "#181818",
+      "cursorLight": "#F8FAFC"
+    },
+    "surface": {
+      "darkCanvas": "#07090F",
+      "darkCard": "#10141D",
+      "darkBorder": "rgba(255, 255, 255, 0.09)",
+      "lightCanvas": "#F8FAFC",
+      "lightCard": "#FFFFFF",
+      "lightBorder": "rgba(15, 23, 42, 0.10)"
+    },
+    "text": {
+      "onDarkPrimary": "#F8FAFC",
+      "onDarkSecondary": "#CBD5E1",
+      "onDarkMuted": "#94A3B8",
+      "onLightPrimary": "#0F172A",
+      "onLightSecondary": "#334155",
+      "onLightMuted": "#64748B"
+    },
+    "semantic": {
+      "scanning": "#0C78E4",
+      "thinking": "#5454CC",
+      "verifying": "#309CA8",
+      "doing": "#F0A83C",
+      "done": "#3CC06C",
+      "error": "#F06C54"
+    }
+  },
+  "gradient": {
+    "prismHorizontal": "linear-gradient(90deg, #0C78E4, #309CA8, #3CC06C, #F0A83C, #F06C54, #5454CC)"
+  },
+  "typography": {
+    "display": "\"Segoe UI Variable Display\", \"Inter\", \"Segoe UI\", system-ui, sans-serif",
+    "body": "\"Inter\", \"Segoe UI Variable\", \"Segoe UI\", system-ui, sans-serif",
+    "mono": "\"Cascadia Code\", \"JetBrains Mono\", \"Consolas\", monospace"
+  },
+  "radius": {
+    "pill": "9999px",
+    "card": "16px",
+    "banner": "22px",
+    "squircle": "22%"
+  }
+}

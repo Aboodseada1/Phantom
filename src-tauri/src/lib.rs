@@ -1,4 +1,4 @@
-//! Phantom — Native Rust + Tauri 2 Windows 11 GUI automation agent.
+//! Phantom - Native Rust + Tauri 2 Windows 11 GUI automation agent.
 
 pub mod brain;
 pub mod capture;

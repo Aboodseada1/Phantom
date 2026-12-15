@@ -1,7 +1,7 @@
 //! Native Rust document & file tools for Phantom:
 //! - `write_file` / `read_file`: create, append, and read `.md`, `.txt`, `.html`, `.csv`, `.json`, etc.
 //! - `create_docx`: pure-Rust OOXML `.docx` generator (styled cover page, headings, bold/italic,
-//!   lists, blockquotes, code blocks, styled tables, page breaks) — supports compiling long `.md`
+//!   lists, blockquotes, code blocks, styled tables, page breaks) - supports compiling long `.md`
 //!   manuscripts (`source_md`) into a formatted Word document in milliseconds.
 //! - `create_pdf`: styled publication HTML -> PDF via headless Edge/Chrome (`--print-to-pdf`).
 //! - `open_file`: opens any generated file in its default OS application (`ShellExecuteW`).
@@ -2001,7 +2001,7 @@ fn strip_html_to_text(html: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
-        .replace("&mdash;", "—")
+        .replace("&mdash;", " - ")
         .replace("&ndash;", "–");
 
     // Clean whitespace line-by-line
@@ -2122,7 +2122,7 @@ pub async fn download_file(url: &str, path: Option<&str>) -> Result<String, Stri
 }
 
 // ===========================================================================
-// Pure-Rust Studio MIDI Generator (`create_midi` — SMF Format 1, 480 TPQN)
+// Pure-Rust Studio MIDI Generator (`create_midi` - SMF Format 1, 480 TPQN)
 // ===========================================================================
 
 fn parse_midi_pitch(val: &Value) -> Option<u8> {

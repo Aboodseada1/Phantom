@@ -303,7 +303,7 @@ export default function Hud() {
 
   return (
     <div className="fixed inset-0 w-screen h-screen pointer-events-none select-none overflow-hidden">
-      {/* Subtle perimeter border glow only — ZERO screen dimming, 100% full desktop brightness */}
+      {/* Subtle perimeter border glow only - ZERO screen dimming, 100% full desktop brightness */}
       <div
         className="absolute inset-0 transition-shadow duration-300"
         style={{

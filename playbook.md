@@ -1,4 +1,4 @@
-# Phantom Learned Playbook (ACE — Agentic Context Engineering)
+# Phantom Learned Playbook (ACE - Agentic Context Engineering)
 # Automatically refined after runs via incremental Reflector + Curator deltas.
 # Format: [id] helpful=N harmful=M :: actionable strategy
 

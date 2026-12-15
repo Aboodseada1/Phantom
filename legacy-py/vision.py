@@ -80,7 +80,7 @@ def _center_in(inner: tuple[int, int, int, int], outer: tuple[int, int, int, int
 
 
 # ---------------------------------------------------------------------------
-# Layer 2: Windows 11 Native OCR (WinRT — ~65ms offline)
+# Layer 2: Windows 11 Native OCR (WinRT - ~65ms offline)
 # ---------------------------------------------------------------------------
 def _get_winrt_ocr_engine():
     global _winrt_ocr_engine

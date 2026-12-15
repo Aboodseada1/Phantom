@@ -29,6 +29,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import phantomLogoMark from "./assets/phantom-mark-dark.png";
 import type {
   AceUpdateSummary,
   ModelInfo,
@@ -60,19 +61,14 @@ const QUICK_GOALS = [
   "Switch to File Explorer and inspect the active folder",
 ];
 
-function PhantomLogo({ className = "w-5 h-5" }: { className?: string }) {
+function PhantomLogo({ className = "h-5 w-auto" }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" fill="none" className={className} aria-hidden="true">
-      <rect x="2" y="2" width="28" height="28" rx="8" fill="#131926" stroke="#7C3AED" strokeWidth="2" />
-      <path
-        d="M10 8.5L23.5 16L16.8 18.2L14.5 24.5L10 8.5Z"
-        fill="#8B5CF6"
-        stroke="#38BDF8"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      <circle cx="16" cy="16" r="2" fill="#F8FAFC" />
-    </svg>
+    <img
+      src={phantomLogoMark}
+      alt="Phantom"
+      draggable={false}
+      className={`${className} object-contain select-none`}
+    />
   );
 }
 

@@ -128,7 +128,7 @@ impl Playbook {
 
     pub fn render(&self) -> String {
         let mut out = String::from(
-            "# Phantom Learned Playbook (ACE — Agentic Context Engineering)\n\
+            "# Phantom Learned Playbook (ACE - Agentic Context Engineering)\n\
              # Automatically refined after runs via incremental Reflector + Curator deltas.\n\
              # Format: [id] helpful=N harmful=M :: actionable strategy\n",
         );

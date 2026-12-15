@@ -1,4 +1,4 @@
-"""Phantom — Windows 11 visible mouse/keyboard agent CLI (Stages 1, 2, and 3)."""
+"""Phantom - Windows 11 visible mouse/keyboard agent CLI (Stages 1, 2, and 3)."""
 
 from __future__ import annotations
 
