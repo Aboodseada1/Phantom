@@ -32,16 +32,12 @@ use crate::eyes::ObservationSummary;
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn is_cargo_target_dir(dir: &std::path::Path) -> bool {
-    let Some(name) = dir.file_name().and_then(|s| s.to_str()) else {
-        return false;
-    };
-    if !matches!(name, "debug" | "release" | "deps") {
-        return false;
-    }
-    dir.ancestors()
-        .skip(1)
-        .take(3)
-        .any(|a| a.file_name().and_then(|s| s.to_str()) == Some("target"))
+    // True whenever `dir` sits inside `<crate>/target/...` (verified by sibling `Cargo.toml`),
+    // covering `target/debug`, `target/release`, `target/<triple>/release`, `deps`, and `build/.../out`.
+    dir.ancestors().take(8).any(|a| {
+        a.file_name().and_then(|s| s.to_str()) == Some("target")
+            && a.parent().is_some_and(|p| p.join("Cargo.toml").is_file())
+    })
 }
 
 fn has_project_marker(dir: &std::path::Path) -> bool {
@@ -655,6 +651,20 @@ mod tests {
             .join("phantom.exe");
         assert_eq!(
             resolve_project_root_from(Some(&target_arm64), Some(&sys_cwd)),
+            repo_root
+        );
+        let cargo_nested_out = repo_root
+            .join("src-tauri")
+            .join("target")
+            .join("aarch64-pc-windows-msvc")
+            .join("debug")
+            .join("build")
+            .join("phantom")
+            .join("hash123")
+            .join("out")
+            .join("phantom_lib.exe");
+        assert_eq!(
+            resolve_project_root_from(Some(&cargo_nested_out), Some(&sys_cwd)),
             repo_root
         );
     }
