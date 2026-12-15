@@ -22,7 +22,8 @@ use windows::Win32::UI::Accessibility::{
     UIA_EditControlTypeId, UIA_HeaderItemControlTypeId, UIA_HyperlinkControlTypeId,
     UIA_ListItemControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
     UIA_SliderControlTypeId, UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId,
-    UIA_TextControlTypeId, UIA_TreeItemControlTypeId, UIA_CONTROLTYPE_ID,
+    UIA_TextControlTypeId, UIA_TreeItemControlTypeId, UIA_ValueValuePropertyId,
+    UIA_CONTROLTYPE_ID,
 };
 use windows::core::VARIANT;
 use windows::Win32::UI::Shell::IsUserAnAdmin;
@@ -40,6 +41,8 @@ pub struct UIElement {
     #[serde(rename = "type")]
     pub kind: String,
     pub name: String,
+    #[serde(default)]
+    pub value: String,  // Current UIA ValuePattern text for Edit / ComboBox / Slider fields
     pub rect: [i32; 4], // [left, top, right, bottom]
     pub source: String, // "window" | "taskbar" | "vision" | "icon" | "ocr"
 }
@@ -58,7 +61,12 @@ impl UIElement {
             "ocr" => " [OCR]",
             _ => "",
         };
-        format!("{}: {} \"{}\"{}", self.id, self.kind, clean_name, suffix)
+        let val_part = if !self.value.is_empty() && self.value != clean_name {
+            format!(" val={:?}", self.value)
+        } else {
+            String::new()
+        };
+        format!("{}: {} \"{}\"{}{}", self.id, self.kind, clean_name, val_part, suffix)
     }
 }
 
@@ -82,6 +90,49 @@ pub struct ObservationSummary {
 pub struct Observation {
     pub summary: ObservationSummary,
     pub annotated_image: RgbImage,
+    /// 384x216 grayscale thumbnail of the RAW unannotated screenshot for accurate visual diffing.
+    pub raw_thumb: Vec<u8>,
+}
+
+/// Fast grayscale thumbnail helper (384x216) for raw pixel change detection across steps.
+pub fn compute_grayscale_thumb(img: &RgbImage) -> Vec<u8> {
+    if img.width() < 2 || img.height() < 2 {
+        return Vec::new();
+    }
+    image::imageops::resize(img, 384, 216, image::imageops::FilterType::Triangle)
+        .pixels()
+        .map(|p| ((p[0] as u16 + p[1] as u16 + p[2] as u16) / 3) as u8)
+        .collect()
+}
+
+/// Fast foreground window title check (used by `batch` to abort if window focus shifts mid-batch).
+pub fn active_window_title() -> String {
+    let hwnd = unsafe { GetForegroundWindow() };
+    get_window_title(hwnd)
+}
+
+/// Read the current UIA `ValuePattern` text of the focused input control (typing readback).
+pub fn read_focused_value() -> Option<String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let uia = unsafe {
+        CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+    }
+    .ok()?;
+    let focused = unsafe { uia.GetFocusedElement() }.ok()?;
+    let v = unsafe { focused.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }.ok()?;
+    let raw = v.to_string();
+    let clean = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.is_empty() {
+        return None;
+    }
+    if clean.chars().count() > 64 {
+        let s: String = clean.chars().take(62).collect();
+        Some(format!("{s}…"))
+    } else {
+        Some(clean)
+    }
 }
 
 impl Observation {
@@ -243,13 +294,15 @@ fn build_clickable_condition(uia: &IUIAutomation) -> Option<IUIAutomationConditi
     acc
 }
 
+type RawUiItem = (String, String, String, [i32; 4], String); // (kind, name, value, rect, source)
+
 fn collect_uia_controls(
     uia: &IUIAutomation,
     hwnd: HWND,
     source: &str,
     bounds: [i32; 4],
     seen: &mut HashSet<(String, String, [i32; 4])>,
-    out: &mut Vec<(String, String, [i32; 4], String)>,
+    out: &mut Vec<RawUiItem>,
 ) {
     let Ok(root) = (unsafe { uia.ElementFromHandle(hwnd) }) else {
         return;
@@ -303,9 +356,28 @@ fn collect_uia_controls(
             .map(|b| b.to_string().trim().to_string())
             .unwrap_or_default();
 
+        // Read existing input value for Edit / ComboBox / Slider so Phantom sees e.g. val="1080"
+        // BEFORE clicking or overwriting!
+        let value = if matches!(kind, "Edit" | "ComboBox" | "Slider") {
+            unsafe { el.GetCurrentPropertyValue(UIA_ValueValuePropertyId) }
+                .ok()
+                .map(|v| {
+                    let clean = v.to_string().split_whitespace().collect::<Vec<_>>().join(" ");
+                    if clean.chars().count() > 48 {
+                        let s: String = clean.chars().take(46).collect();
+                        format!("{s}…")
+                    } else {
+                        clean
+                    }
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+
         let key = (kind.to_string(), name.clone(), rect);
         if seen.insert(key) {
-            out.push((kind.to_string(), name, rect, source.to_string()));
+            out.push((kind.to_string(), name, value, rect, source.to_string()));
         }
     }
 }
@@ -391,12 +463,12 @@ pub fn is_window_loading_now() -> bool {
     false
 }
 
-fn detect_loading_from_elements(items: &[(String, String, [i32; 4], String)], win_rect: [i32; 4]) -> bool {
+fn detect_loading_from_elements(items: &[RawUiItem], win_rect: [i32; 4]) -> bool {
     if is_cursor_busy() {
         return true;
     }
     let top_band = win_rect[1] + 180;
-    items.iter().any(|(kind, name, rect, source)| {
+    items.iter().any(|(kind, name, _, rect, source)| {
         source == "window"
             && kind == "Button"
             && rect[1] <= top_band
@@ -408,7 +480,7 @@ fn detect_loading_from_elements(items: &[(String, String, [i32; 4], String)], wi
 }
 
 fn should_run_vision(
-    win_items: &[(String, String, [i32; 4], String)],
+    win_items: &[RawUiItem],
     win_rect: [i32; 4],
     needs_elevation: bool,
     detect_mode: &str,
@@ -429,11 +501,11 @@ fn should_run_vision(
     let win_area = (win_w as f64) * (win_h as f64);
     let small_area: f64 = win_items
         .iter()
-        .filter(|(k, _, r, _)| {
+        .filter(|(k, _, _, r, _)| {
             k != "Document"
                 && ((r[2] - r[0]).max(0) as f64 * (r[3] - r[1]).max(0) as f64) < win_area * 0.4
         })
-        .map(|(_, _, r, _)| (r[2] - r[0]).max(0) as f64 * (r[3] - r[1]).max(0) as f64)
+        .map(|(_, _, _, r, _)| (r[2] - r[0]).max(0) as f64 * (r[3] - r[1]).max(0) as f64)
         .sum();
     if (small_area / win_area) < 0.04 {
         return Some(win_rect);
@@ -446,7 +518,7 @@ fn should_run_vision(
         let content_rect = [win_rect[0], content_top, win_rect[2], win_rect[3]];
         let content_controls = win_items
             .iter()
-            .filter(|(k, _, r, _)| {
+            .filter(|(k, _, _, r, _)| {
                 k != "Document"
                     && r[1] >= content_top
                     && ((r[2] - r[0]).max(0) as f64 * (r[3] - r[1]).max(0) as f64) < win_area * 0.35
@@ -554,8 +626,9 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
     let monitor = capture::select_monitor_for_rect(window_rect);
     let mon_bounds = monitor.rect();
     let screenshot = capture::capture_monitor(&monitor)?;
+    let raw_thumb = compute_grayscale_thumb(&screenshot);
 
-    let mut raw_items: Vec<(String, String, [i32; 4], String)> = Vec::new();
+    let mut raw_items: Vec<RawUiItem> = Vec::new();
     let mut seen: HashSet<(String, String, [i32; 4])> = HashSet::new();
 
     unsafe {
@@ -590,7 +663,7 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
 
     let win_only: Vec<_> = raw_items
         .iter()
-        .filter(|x| x.3 == "window")
+        .filter(|x| x.4 == "window")
         .cloned()
         .collect();
 
@@ -613,10 +686,10 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
         if !visual_boxes.is_empty() {
             let non_container_uia: Vec<[i32; 4]> = raw_items
                 .iter()
-                .filter(|(k, _, r, _)| {
+                .filter(|(k, _, _, r, _)| {
                     k != "Document" && ((r[2] - r[0]) as i64 * (r[3] - r[1]) as i64) < 400_000
                 })
-                .map(|(_, _, r, _)| *r)
+                .map(|(_, _, _, r, _)| *r)
                 .collect();
 
             for vb in visual_boxes {
@@ -630,7 +703,7 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
                             && vcy <= ur[3] as f32)
                 });
                 if !dup {
-                    raw_items.push((vb.kind, vb.name, vb.rect, vb.source));
+                    raw_items.push((vb.kind, vb.name, String::new(), vb.rect, vb.source));
                 }
             }
             used_vision = true;
@@ -638,15 +711,16 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
     }
 
     // Visual reading order: top-to-bottom bands, left-to-right
-    raw_items.sort_by_key(|item| (item.2[1] / 12, item.2[0]));
+    raw_items.sort_by_key(|item| (item.3[1] / 12, item.3[0]));
 
     let elements: Vec<UIElement> = raw_items
         .into_iter()
         .enumerate()
-        .map(|(idx, (kind, name, rect, source))| UIElement {
+        .map(|(idx, (kind, name, value, rect, source))| UIElement {
             id: idx + 1,
             kind,
             name,
+            value,
             rect,
             source,
         })
@@ -679,5 +753,6 @@ pub fn observe(detect_mode: &str, include_taskbar: bool) -> Result<Observation, 
             elapsed_ms: t0.elapsed().as_millis() as u64,
         },
         annotated_image,
+        raw_thumb,
     })
 }

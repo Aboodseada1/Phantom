@@ -4,6 +4,27 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.9] — Reasoning & Verification Loop Overhaul (`Observe→Check→Plan→Expected`, Raw Visual Diff, QA Verifier, Window Ownership, `ValuePattern` Readback & `screenshot`)
+- **Patch 1 — Structured Reasoning Schema (`brain.rs`)**:
+  - Upgraded the LLM JSON contract to `observe → check → plan → expected → action` (backwards-compatible with `thought`), forcing verification of the previous step before acting.
+  - Added explicit rules: check system/app state cheaply first before touching GUI, installed desktop apps first (`Get-StartApps` → `shell:AppsFolder\<AppID>`), one-shot Calculator expressions, one-line-at-a-time rich editor typing (Notion/Docs), and tool priority (native tool/CLI > universal shortcuts > mouse menus, never guessing obscure hotkeys).
+- **Patch 2 — Honest Action History (`brain.rs`)**:
+  - Replaced `-> ok` with `-> executed (effect UNVERIFIED); expected: ...` so the model verifies outcomes visually on the next frame instead of assuming clicks succeeded.
+- **Patch 3 — Raw-Screenshot Visual Diff + UI Element Diff (`eyes.rs`, `brain.rs`)**:
+  - Added 384×216 raw unannotated grayscale thumbnail (`raw_thumb`) diffing + `kind:name:value` element-set diffing + `idle_streak` counter injected as `SINCE YOUR LAST ACTION` (exempting non-GUI tools from false idle warnings).
+- **Patch 4 — Skeptical QA Verifier on `done` (`brain.rs`)**:
+  - Intercepts `done` claims (max 2 rejections, skipped on `dry_run`) with a strict QA verification check using the live screenshot, element list, recent step outcomes, Downloads status, and owned windows.
+- **Patch 5 — Persistent Window Ownership on `launch_app` (`brain.rs`)**:
+  - Diffs `list_windows()` before/after an `Esc`-abortable 1.5 s settle on `launch_app` and maintains a persistent `owned_windows` list shown every step so Phantom closes windows it opened and never closes user windows.
+- **Native `screenshot` Tool (`tools.rs`, `brain.rs`)**:
+  - Captures full screen or any resolution-independent `0..1000` normalized crop `[nx1, ny1, nx2, ny2]` directly to PNG (`Pictures/Screenshots/phantom_<ts>.png` by default).
+- **Batch Safety Guard (`brain.rs`)**:
+  - Capped `batch` at 8 sub-actions and added an automatic mid-batch abort whenever `eyes::active_window_title()` changes.
+- **UIA `ValuePattern` Field Readback (`eyes.rs`, `brain.rs`, `types.ts`)**:
+  - Reads existing values (`val="..."`) on `Edit`/`ComboBox`/`Slider` controls directly into the element list, plus `read_focused_value()` readback after `type_text` so Phantom immediately sees what landed in an input field.
+- **Optional Dual-Model Planner (`brain.rs`, `App.tsx`, `types.ts`, `.env.example`)**:
+  - Added `PHANTOM_PLANNER_MODEL` (`planner_model`) and `LlmClient::chat_with_model()`, automatically engaging on Step 1, `idle_streak >= 2`, or 2+ consecutive errors when configured.
+
 ## [v0.8.2] — Benchmark Hardening: Strict Vision Guard, Hardware SendInput Drag, Native App Focus & Smart Field Clearing
 - **Strict Vision Guard — Zero Blind Actions (`brain.rs`)**:
   - Upgraded the silent proxy-fallback detector from 2 short retries (which still executed blind `openai/gpt-oss-120b`/`gpt-oss-20b` actions!) to **5 exponential-backoff retries (~13.5 s, instant `Esc` abort)** and **hard refusal** if the proxy still returns a text-only model when vision is enabled — eliminating blind typing/clicking spirals.

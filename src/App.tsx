@@ -43,6 +43,7 @@ const DEFAULT_CONFIG: PhantomConfig = {
   api_base: "https://aaseada.com/api/v1",
   api_key: "",
   model: "qwen/qwen3.8-27b",
+  planner_model: "",
   vision: "auto",
   detect_mode: "auto",
   token_mode: "balanced",
@@ -1044,6 +1045,20 @@ export default function App() {
                     ))}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-slate-300 font-medium">Planner Model (Optional)</label>
+                  <span className="text-[10px] text-slate-500">Step 1 + stuck/error recovery</span>
+                </div>
+                <input
+                  type="text"
+                  value={config.planner_model ?? ""}
+                  placeholder="Leave empty to use primary model (e.g. anthropic/claude-sonnet-4.5)"
+                  onChange={(e) => setConfig({ ...config, planner_model: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg bg-[#090B10] border border-white/[0.09] text-slate-100 placeholder:text-slate-600 font-mono text-xs focus:outline-none focus:border-violet-500"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-3">

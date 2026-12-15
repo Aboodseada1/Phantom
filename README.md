@@ -32,7 +32,17 @@
   - Draws subtle sky-cyan `100..900` dotted gridlines and dark-pill edge rulers onto every annotated screenshot, with box thickness and label font size scaled proportionally to screen dimensions.
   - Annotates every UI element in the prompt with its normalized monitor center `@(nx,ny)` (`0..1000`) and resolves `nx`/`ny` (and `from_nx`/`from_ny` → `to_nx`/`to_ny` for drags) dynamically into exact physical screen pixels using the active monitor's `(left, top, width, height)`.
 - **Multi-Action `batch` Macros (`brain.rs`)**:
-  - Executes up to 25 rapid clicks, keystrokes, drags, types, or waits in a **single LLM turn** (with 45 ms pacing and instant `Esc` / `FAILSAFE` abort between every sub-step).
+  - Executes up to **8** rapid clicks, keystrokes, drags, types, or waits in a single LLM turn (with 45 ms pacing, instant `Esc` / `FAILSAFE` abort, and automatic mid-batch abort if the foreground window changes).
+- **Structured `Observe → Check → Plan → Expected` Reasoning & Visual Diff (`brain.rs`, `eyes.rs`)**:
+  - Every turn outputs `observe`, `check` (did the last action's expected outcome actually happen?), `plan`, `expected`, and `action`.
+  - History marks every action as `executed (effect UNVERIFIED); expected: ...` so Phantom never assumes a click worked before verifying the next frame.
+  - Compares a 384×216 grayscale thumbnail of the **raw unannotated screenshot** + UI element `kind:name:value` set between steps, injecting `SINCE YOUR LAST ACTION` pixel-change %, added/removed controls, and `idle_streak` warnings (exempting non-GUI tools).
+- **Skeptical QA Verifier on `done` (`brain.rs`)**:
+  - Before accepting `done`, runs a strict QA verification check (max 2 rejections, skipped on dry run) given the current screenshot, element list, recent step outcomes, Downloads status, and owned windows.
+- **Window Ownership Tracking (`brain.rs`)**:
+  - Diffs `list_windows()` before/after `launch_app` (with `Esc`-abortable 1.5 s settle) and tracks Phantom-launched windows persistently in `owned_windows` so Phantom closes what it opened without touching user windows.
+- **Optional Dual-Model Planner (`PHANTOM_PLANNER_MODEL`)**:
+  - Optional stronger planner model in Settings / `.env` automatically engaged on Step 1, when `idle_streak >= 2`, or after 2 consecutive errors (`chat_with_model` override).
 - **Strict Blind-Model Proxy-Fallback Guard (`brain.rs`)**:
   - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b` / `gpt-oss-20b`), backs off & retries up to 5× (~13.5 s, instant `Esc` abort), and **refuses to execute blind actions** if vision does not recover.
 
@@ -40,7 +50,7 @@
 1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:
    - Uses a native COM `CreatePropertyCondition` + `CreateOrCondition` filter across 15 clickable control types (`Button`, `Edit`, `MenuItem`, `TabItem`, `ListItem`, `CheckBox`, `Hyperlink`, `ComboBox`, `Document`, `DataItem`, `TreeItem`, `SplitButton`, `RadioButton`, `HeaderItem`, `Slider`) with an 800-element traversal cap so heavy multi-page Word/Office documents scan in milliseconds instead of tens of seconds.
    - Always includes taskbar buttons (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd`), tagged `[Taskbar]`.
-   - Checks `TokenElevation` (`is_window_elevated`) and detects active browser loading states (`IDC_WAIT`/`IDC_APPSTARTING` or visible `"Stop"` button).
+   - Checks `TokenElevation` (`is_window_elevated`), reads current UIA `ValuePattern` text (`val="..."`) on `Edit`/`ComboBox`/`Slider` controls (plus post-typing focused-field readback!), detects active browser loading states (`IDC_WAIT`/`IDC_APPSTARTING` or visible `"Stop"` button), and computes a 384×216 raw grayscale thumbnail for pixel-accurate visual diffing.
    - Provides native `read_page` text extraction (`extract_active_page_text`, up to 3,500 chars) without touching the clipboard.
 2. **Layer 2 — Windows 11 Native OCR (`WinRT`, ~50–65 ms offline)**:
    - Uses OS-native `Windows::Media::Ocr::OcrEngine` with explicit `sbmp.Close()` buffer cleanup.
@@ -57,8 +67,9 @@
 - Shrinks to `1×1` when hidden to free the GPU compositor surface, and exits cleanly when the main window closes.
 
 ### 5. Native Power Tools Suite (`tools.rs`)
-Instead of fighting GUIs for tasks a computer can execute in milliseconds, Phantom ships with **14 pure-Rust native tools** (default output folder `%USERPROFILE%\Desktop\PhantomOutput\`, supporting absolute paths, `~/...`, `Desktop/...`, `Documents/...`, and `Downloads/...`):
-- **OS Window & App Control**:
+Instead of fighting GUIs for tasks a computer can execute in milliseconds, Phantom ships with **15 pure-Rust native tools** (default output folder `%USERPROFILE%\Desktop\PhantomOutput\`, supporting absolute paths, `%USERPROFILE%`, `~/...`, `Desktop`, `Documents`, `Downloads`, `Pictures`, `Music`, and `Videos`):
+- **OS Window, Screenshot & App Control**:
+  - `screenshot(path, region)` — captures full screen or any resolution-independent `0..1000` normalized crop `[nx1, ny1, nx2, ny2]` directly to PNG (default `Pictures/Screenshots/phantom_<ts>.png`).
   - `list_windows` — lists all visible top-level windows with titles, process names, and `[ACTIVE]`/`[MINIMIZED]` state.
   - `focus_window(query)` — instantly restores and focuses any open window by title or `.exe` name (using `AttachThreadInput` + `SetForegroundWindow`).
   - `launch_app(target, args)` — launches any installed app, URL, or file via the OS shell.
@@ -135,6 +146,7 @@ Copy `.env.example` to `.env` (or configure in **Phantom → Settings**):
 | `PHANTOM_API_BASE` | `https://aaseada.com/api/v1` | OpenAI-compatible API base URL |
 | `PHANTOM_API_KEY` | *(required)* | Bearer API key (never committed to Git) |
 | `PHANTOM_MODEL` | `qwen/qwen3.8-27b` | Primary VLM/LLM model ID |
+| `PHANTOM_PLANNER_MODEL` | *(empty)* | Optional stronger model used on Step 1, `idle_streak >= 2`, or 2+ errors |
 | `PHANTOM_VISION` | `auto` | `auto` \| `on` \| `off` (send annotated screenshots to LLM) |
 | `PHANTOM_DETECT` | `auto` | `auto` (3-layer fallback) \| `always` (UIA+OCR+Icons) \| `off` (UIA only) |
 | `PHANTOM_TOKEN_MODE` | `balanced` | `eco` (960 px) \| `balanced` (1280 px) \| `high` (1600 px) |

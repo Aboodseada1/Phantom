@@ -10,6 +10,7 @@ export interface UIElement {
   id: number;
   type: string;
   name: string;
+  value?: string;
   rect: [number, number, number, number];
   source: "window" | "taskbar" | "vision" | "icon" | "ocr" | string;
 }
@@ -33,6 +34,7 @@ export interface PhantomConfig {
   api_base: string;
   api_key: string;
   model: string;
+  planner_model: string;
   vision: "auto" | "on" | "off" | string;
   detect_mode: "auto" | "always" | "off" | string;
   token_mode: "eco" | "balanced" | "high" | string;

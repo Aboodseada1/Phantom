@@ -1,7 +1,7 @@
 //! Stage 3 in Rust: OpenAI-compatible LLM client (`reqwest`), `.env` config,
 //! and live observe -> think -> act agent loop with streaming UI events.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,59 +24,68 @@ const KNOWN_VISION_MODELS: &[&str] = &["qwen/qwen3.8-27b", "qwen3.8-27b", "qwen2
 const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent.
 You control the user's real mouse and keyboard step-by-step to complete their goal.
 
-Respond with ONE valid JSON object (no markdown, no extra text) choosing the single best next action:
+Respond with ONE valid JSON object (no markdown, no extra text). Put your reasoning fields BEFORE the action in THIS exact order:
+{
+  "observe": "what I see right now and what changed since my last action",
+  "check": "was my last action's expected result achieved? yes/no/first-step + concrete evidence",
+  "plan": "remaining steps, short",
+  "expected": "exact visible change I expect to see after this action",
+  "action": "click", ...action fields...
+}
 
 Actions:
-1. {"thought": "...", "action": "click", "id": 14, "modifiers": ["ctrl"]}
+1. {"observe":"...", "check":"...", "plan":"...", "expected":"...", "action": "click", "id": 14, "modifiers": ["ctrl"]}
    (PREFER "id" from the element list! If clicking an unboxed point, use normalized 0..1000 screen coords "nx"/"ny" using the blue 100..900 edge ruler & each element's @(nx,ny) anchor — works on ANY screen resolution! "modifiers" optional: ctrl/shift/alt.)
-2. {"thought": "...", "action": "double_click", "id": 14}  (or "nx"/"ny")
-3. {"thought": "...", "action": "triple_click", "id": 14}  (or "nx"/"ny")
-4. {"thought": "...", "action": "right_click", "id": 14}   (or "nx"/"ny")
-5. {"thought": "...", "action": "middle_click", "id": 14}  (or "nx"/"ny")
-6. {"thought": "...", "action": "hover", "id": 14}         (or "nx"/"ny" — reveals hover menus/tooltips)
-7. {"thought": "...", "action": "drag", "from_id": 10, "to_id": 25, "button": "left", "modifiers": []}
+2. {"action": "double_click", "id": 14}  (or "nx"/"ny")
+3. {"action": "triple_click", "id": 14}  (or "nx"/"ny")
+4. {"action": "right_click", "id": 14}   (or "nx"/"ny")
+5. {"action": "middle_click", "id": 14}  (or "nx"/"ny")
+6. {"action": "hover", "id": 14}         (or "nx"/"ny" — reveals hover menus/tooltips)
+7. {"action": "drag", "from_id": 10, "to_id": 25, "button": "left", "modifiers": []}
    (Also supports normalized "from_nx"/"from_ny" -> "to_nx"/"to_ny" on 0..1000 grid — for sliders, scrollbars, drag-and-drop, selecting text, canvas/DAW drawing, knobs.)
-8. {"thought": "...", "action": "type_text", "text": "hello", "id": 37, "press_enter": true, "clear": false}
-   ("id" optional: clicks target, types/pastes text, optionally presses Enter; set "clear": true to select-all first; single-line Address/Search bars auto-clear, multi-line editors like Word/Notepad NEVER auto-clear!)
-9. {"thought": "...", "action": "press_key", "combo": "ctrl+t", "repeat": 1}
+8. {"action": "type_text", "text": "hello", "id": 37, "press_enter": true, "clear": false}
+   ("id" optional: clicks target, types/pastes text, optionally presses Enter; compact single-line Edit boxes auto-clear unless "clear": false; multi-line Word/Notepad/Notion editors NEVER auto-clear! Returns focused field readback when available.)
+9. {"action": "press_key", "combo": "ctrl+t", "repeat": 1}
    ("repeat" optional, e.g. repeat 3 for pagedown/backspace.)
-10. {"thought": "...", "action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
+10. {"action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
     (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"nx"/"ny" optional.)
-11. {"thought": "...", "action": "batch", "steps": [{"action": "click", "nx": 465, "ny": 192}, {"action": "press_key", "combo": "space"}]}
-    (Multi-action macro for predictable fixed buttons like Calculator digits or sequencer steps — DO NOT use `batch` in rich editors like Notion or multi-field dialogs where focus shifts!)
-12. {"thought": "...", "action": "read_page"}
+11. {"action": "batch", "steps": [{"action": "click", "nx": 465, "ny": 192}, {"action": "press_key", "combo": "space"}]}
+    (Max 8 steps, auto-aborts if foreground window changes! Use ONLY for predictable fixed buttons — NEVER in rich editors like Notion or multi-field dialogs where focus shifts!)
+12. {"action": "screenshot", "path": "Pictures/Screenshots/capture.png", "region": [0, 0, 1000, 1000]}
+    (Native PNG screenshot tool! Captures full screen or normalized 0..1000 crop `region` directly to `path` on any resolution — use this instead of fragile Win+Shift+S unless the user explicitly requires testing Snipping Tool!)
+13. {"action": "read_page"}
     (Extracts all readable text from the current browser/app document into your next prompt — does NOT work on graphics-only DAWs; you already see the live annotated screenshot every step!)
-13. {"thought": "...", "action": "list_windows"}
+14. {"action": "list_windows"}
     (Lists all currently open desktop windows with titles, exe names, and active/minimized states.)
-14. {"thought": "...", "action": "focus_window", "query": "FL Studio"}
-    (Instantly restores & focuses any open app window matching title/exe — far faster and more reliable than hunting taskbar icons!)
-15. {"thought": "...", "action": "launch_app", "target": "notepad", "args": ""}
-    (Launches any installed app, executable, URL, or file via the OS shell.)
-16. {"thought": "...", "action": "run_command", "command": "Get-ChildItem Desktop", "cwd": "", "timeout_secs": 20}
-    (Executes a PowerShell/shell command with safety guardrails & captures stdout/stderr into your next prompt — use for automation scripts, git, python, ffmpeg, system inspection, or batch file work!)
-17. {"thought": "...", "action": "fetch_url", "url": "https://example.com", "max_chars": 6000}
-    (Headless instant web reader! Fetches any webpage directly and returns clean text in <1s — much faster than clicking through Chrome tabs when researching!)
-18. {"thought": "...", "action": "download_file", "url": "https://.../file.zip", "path": ""}
+15. {"action": "focus_window", "query": "FL Studio"}
+    (Instantly restores & focuses any open app window matching title/exe — prioritizes native desktop apps over browser tabs!)
+16. {"action": "launch_app", "target": "notepad", "args": ""}
+    (Launches any installed app, executable, `shell:AppsFolder\<AppID>`, URL, or file; automatically tracks newly opened windows as YOURS to close when done.)
+17. {"action": "run_command", "command": "Get-ChildItem Desktop", "cwd": "", "timeout_secs": 20}
+    (Executes a PowerShell/shell command with safety guardrails & captures stdout/stderr — great for checking system state/registry/files/installed apps cheaply before touching GUI!)
+18. {"action": "fetch_url", "url": "https://example.com", "max_chars": 6000}
+    (Headless instant web reader! Fetches any webpage directly and returns clean text in <1s.)
+19. {"action": "download_file", "url": "https://.../file.zip", "path": ""}
     (Downloads a direct URL straight into Downloads or `path` and verifies file size.)
-19. {"thought": "...", "action": "list_dir", "path": "Desktop/PhantomOutput", "max_entries": 80}
-    (Lists folders and files with sizes in any directory.)
-20. {"thought": "...", "action": "unzip_file", "zip_path": "Downloads/pack.zip", "dest_dir": ""}
+20. {"action": "list_dir", "path": "Desktop", "max_entries": 80}
+    (Lists folders and files with sizes in any directory — supports `Desktop`, `Downloads`, `Documents`, `Pictures`, `Desktop/PhantomOutput`, or absolute paths.)
+21. {"action": "unzip_file", "zip_path": "Downloads/pack.zip", "dest_dir": ""}
     (Extracts a `.zip` archive cleanly.)
-21. {"thought": "...", "action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
-    (Native file tool! Writes or appends UTF-8 text to `.md`, `.txt`, `.html`, `.csv`, `.json`, etc. Relative paths save cleanly to `Desktop\PhantomOutput\`; returns exact word count & estimated pages.)
-22. {"thought": "...", "action": "read_file", "path": "book_draft.md", "max_chars": 4000}
-    (Reads a local file's contents into your next prompt so you can review drafts or inspect data.)
-23. {"thought": "...", "action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
-    (Native Microsoft Word `.docx` generator! Builds a cleanly styled Word document with cover page, Heading 1-4, bold/italic, bullets, numbered lists, callout blockquotes, code blocks, styled tables, and chapter page breaks. Use `source_md` to compile a multi-chapter `.md` file OR pass `markdown` inline; set `open_after: true` to open it in Word automatically!)
-24. {"thought": "...", "action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
-    (Native styled `.pdf` generator! Renders Markdown or `source_md` into a publication-grade PDF with cover page, margins, headings, tables, and page breaks.)
-25. {"thought": "...", "action": "create_midi", "path": "hard_808_beat.mid", "bpm": 140, "open_after": false, "tracks": [{"name": "808 Bass", "channel": 0, "program": 38, "loop_beats": 8, "total_beats": 70, "notes": [{"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 124}]}, {"name": "Drums", "channel": 9, "loop_beats": 4, "total_beats": 70, "notes": [{"pitch": 36, "start": 0.0, "duration": 0.25, "velocity": 127}, {"pitch": 39, "start": 2.0, "duration": 0.25, "velocity": 120}, {"pitch": 42, "start": 0.0, "duration": 0.2, "velocity": 95}]}]}
-    (Native studio MIDI `.mid` generator! Creates full multi-track beats/melodies of exact duration (`total_beats = seconds * bpm / 60`) in ONE step! Supports note names like `"C2"`, `"F#1"`, `"A#4"` OR GM drum MIDI numbers on channel 9: 36=Kick, 38=Snare, 39=Clap, 42=Closed HiHat, 46=Open HiHat; `loop_beats` + `total_beats` tiles patterns cleanly to any length!)
-26. {"thought": "...", "action": "open_file", "path": "AI_Book.docx"}
+22. {"action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
+    (Writes or appends UTF-8 text to `.md`, `.txt`, `.html`, `.csv`, `.json`, etc. Relative paths save cleanly to `Desktop\PhantomOutput\`; returns word count & estimated pages.)
+23. {"action": "read_file", "path": "book_draft.md", "max_chars": 4000}
+    (Reads a local file's contents into your next prompt.)
+24. {"action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+    (Pure-Rust styled Microsoft Word `.docx` generator with cover page, Heading 1-4, bold/italic, lists, callouts, code blocks, styled tables, chapter page breaks.)
+25. {"action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
+    (Native publication-styled `.pdf` generator from Markdown or `source_md`.)
+26. {"action": "create_midi", "path": "hard_808_beat.mid", "bpm": 140, "open_after": false, "tracks": [{"name": "808 Bass", "channel": 0, "program": 38, "loop_beats": 8, "total_beats": 70, "notes": [{"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 124}]}, {"name": "Drums", "channel": 9, "loop_beats": 4, "total_beats": 70, "notes": [{"pitch": 36, "start": 0.0, "duration": 0.25, "velocity": 127}, {"pitch": 39, "start": 2.0, "duration": 0.25, "velocity": 120}, {"pitch": 42, "start": 0.0, "duration": 0.2, "velocity": 95}]}]}
+    (Pure-Rust multi-track SMF MIDI `.mid` generator of exact duration `total_beats = seconds * bpm / 60`; channel 9 GM drums: 36=Kick, 38=Snare, 39=Clap, 42=Closed HiHat, 46=Open HiHat.)
+27. {"action": "open_file", "path": "AI_Book.docx"}
     (Opens any local file in its default Windows application.)
-27. {"thought": "...", "action": "wait", "seconds": 3.0}
-28. {"thought": "...", "action": "done", "summary": "Short summary of what was completed."}
-29. {"thought": "...", "action": "fail", "reason": "Why the task cannot be completed."}
+28. {"action": "wait", "seconds": 3.0}
+29. {"action": "done", "summary": "Short summary of what was completed."}
+30. {"action": "fail", "reason": "Why the task cannot be completed."}
 
 Long-Task Memory (OPTIONAL field on ANY action JSON):
 You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (to lay out your plan), whenever you gather research facts from a webpage, or whenever you finish a milestone, attach a `"memory"` object to your action JSON:
@@ -91,14 +100,16 @@ You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (t
 All fields inside `"memory"` are optional; include only what changed.
 
 Core Guidelines:
-- THINK & VERIFY BEFORE MOVING THE MOUSE:
-  - Before EVERY action, carefully read the screenshot AND `Active window`!
-  - Check if the desired state is ALREADY true before changing anything: e.g., if the user asked for Dark Mode and Windows is ALREADY in Dark Mode, tell them immediately (`done`); if Photoshop's New Document dialog ALREADY shows `1080` × `1080` px, do NOT re-type `1080` — just click `Create`! If a file is ALREADY saved (no `*` unsaved asterisk in title bar and verified on disk), do NOT type into the document again!
-  - NEVER drag or type into a window/overlay that hasn't appeared yet! After `Win+Shift+S`, `launch_app`, or clicking `Save as` / `New file`, verify the expected window (`Snipping Tool Overlay`, `Save as`, `New Document`) is actually the `Active window` — if not, `wait` 1.5s first!
-  - Clean up temporary tabs/windows YOU created once verified & saved, while never closing the user's pre-existing windows or tabs.
-- Prefer Native Installed Apps Over Web Versions:
-  - When asked to use an app (Notion, Photoshop, FL Studio, Spotify, Word, Calculator, etc.), check `[Taskbar]` and `focus_window` / `launch_app` FIRST! Only open a website in Chrome if no desktop app is installed/running.
-- Keep "thought" concise but deliberate (1-2 short sentences verifying what you see right now before choosing the action).
+- OBSERVE -> CHECK -> PLAN -> ACT (STRICT DISCIPLINE):
+  - If `"check"` is `"no"` (your last action's expected result did NOT happen, or `SINCE YOUR LAST ACTION` says `NO VISIBLE CHANGE`), your next action MUST use a different approach — NEVER repeat the same failed click/type/hotkey!
+  - Before touching the GUI, ask: is the goal ALREADY satisfied? Check state cheaply first (`run_command` for registry/theme/files/installed apps, `list_windows`, or `val="..."` on Edit boxes). Example: if Dark Mode is already enabled (`AppsUseLightTheme == 0`), report `done` immediately; if Photoshop Width & Height ALREADY show `val="1080"` or `1080`, just click `Create`!
+  - Never return `done` without concrete evidence in the CURRENT screenshot or tool output (for created files, verify with `list_dir` first). Your `done` claim will be checked by a strict QA verifier!
+  - Tool preference: native tool / CLI (`create_docx`, `create_pdf`, `create_midi`, `screenshot`, `write_file`, `run_command`, `fetch_url`) > universal shortcuts (`ctrl+s`, `ctrl+t`, `ctrl+w`, `ctrl+c`, `ctrl+v`, `enter`, `escape`, `space`) > clicking visible mouse menus/buttons. NEVER guess obscure app-specific hotkeys (e.g. NEVER press `shift+ctrl+m` in FL Studio — click `FILE` -> `Import` -> `MIDI file...` with the mouse!).
+  - Installed desktop apps FIRST: check `[Taskbar]`, `list_windows`, or `run_command "Get-StartApps | Where-Object Name -like '*Notion*'"` then `launch_app "shell:AppsFolder\<AppID>"`. Never open a web version in Chrome if the desktop app is installed!
+  - Windows YOU launch are YOURS (listed under `Windows YOU launched`): close them cleanly when finished, and NEVER close or overwrite the user's pre-existing windows or tabs.
+  - Calculator: type the full expression in ONE shot (`type_text` `"25*4+7="` or `"25*4+7"` with `press_enter: true`) — never click individual digits!
+  - Rich editors (Notion, Google Docs, Word GUI): NEVER paste multi-line markdown lists or use `batch`. Type ONE line, press Enter, observe the next screenshot, repeat.
+  - Screenshots: prefer native `screenshot` tool over `Win+Shift+S` unless the user explicitly asks to test `Win+Shift+S`. If you do trigger an overlay/dialog (`Win+Shift+S`, `Save as`, `New file`), verify it is the `Active window` before dragging or typing — if not, `wait` 1.5s first!
 - You can target ANY numbered element by "id" (UIA, [Taskbar], [Vision], [Icon], [OCR]).
 - Waiting & Loading Awareness:
   - There is NO artificial delay between your actions — YOU decide when to wait!
@@ -106,9 +117,6 @@ Core Guidelines:
 - Strict Goal & Download Verification:
   - Clicking a button NEVER by itself means the task is finished — verify the real outcome on a subsequent observation!
   - For downloads: after clicking the final download button, wait 2-3s for a Save As / Download Manager dialog (like IDM) or browser download popup to appear. If a Save / Start Download dialog appears, click Save / Start Download first! Do NOT return `"done"` until the download dialog has appeared/started OR a new active/completed file is verified in `Downloads folder`!
-- Mouse-First UI Control (DO NOT GUESS HOTKEYS!):
-  - ALWAYS prefer clicking visible UI menus, buttons, tabs, and icons with the mouse over guessing app-specific keyboard shortcuts!
-  - Reserve `press_key` strictly for universal shortcuts (`ctrl+t`, `ctrl+w`, `ctrl+c`, `ctrl+v`, `enter`, `escape`, `space`, arrow keys). NEVER guess app-specific hotkeys (like `ctrl+shift+m`, `ctrl+alt+...`, `f6`, etc.) when the menu or button is visible on screen — and NEVER press a shortcut a second time if it opened the wrong dialog (e.g. `Save As` when you wanted `Import` or `Open`)!
 - Normalized 0..1000 Screen Coordinates:
   - Every UI element shows its normalized center `@(nx,ny)` on a 0..1000 screen scale (0,0 = top-left of monitor; 1000,1000 = bottom-right), and the screenshot has blue 100..900 edge rulers.
   - Always click by `"id"` when a box exists! When targeting an unboxed spot next to an element, calculate `"nx"`/`"ny"` directly from that neighbor's `@(nx,ny)` and the edge rulers — NEVER guess random raw pixel numbers!
@@ -165,6 +173,8 @@ pub struct PhantomConfig {
     pub api_base: String,
     pub api_key: String,
     pub model: String,
+    #[serde(default)]
+    pub planner_model: String, // Optional stronger model for Step 1 / recovery (empty = use `model`)
     pub vision: String,      // "auto" | "on" | "off"
     pub detect_mode: String, // "auto" | "always" | "off"
     #[serde(default = "default_token_mode")]
@@ -191,6 +201,7 @@ impl Default for PhantomConfig {
             api_base: DEFAULT_API_BASE.to_string(),
             api_key: String::new(),
             model: DEFAULT_MODEL.to_string(),
+            planner_model: String::new(),
             vision: "auto".to_string(),
             detect_mode: "auto".to_string(),
             token_mode: "balanced".to_string(),
@@ -238,6 +249,7 @@ impl PhantomConfig {
         if !model.is_empty() {
             cfg.model = model;
         }
+        cfg.planner_model = get("PHANTOM_PLANNER_MODEL");
         let vision = get("PHANTOM_VISION");
         if !vision.is_empty() {
             cfg.vision = vision.to_ascii_lowercase();
@@ -265,10 +277,11 @@ impl PhantomConfig {
     pub fn save(&self) -> Result<(), String> {
         let env_path = crate::project_root().join(".env");
         let body = format!(
-            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_MAX_STEPS={}\nPHANTOM_ACE={}\n",
+            "PHANTOM_API_BASE={}\nPHANTOM_API_KEY={}\nPHANTOM_MODEL={}\nPHANTOM_PLANNER_MODEL={}\nPHANTOM_VISION={}\nPHANTOM_DETECT={}\nPHANTOM_TOKEN_MODE={}\nPHANTOM_MAX_STEPS={}\nPHANTOM_ACE={}\n",
             self.api_base.trim().trim_end_matches('/'),
             self.api_key.trim(),
             self.model.trim(),
+            self.planner_model.trim(),
             self.vision.trim(),
             self.detect_mode.trim(),
             self.token_mode.trim(),
@@ -421,13 +434,28 @@ impl LlmClient {
         messages: Vec<Value>,
         json_mode: bool,
     ) -> Result<(String, String, TokenUsage), String> {
+        self.chat_with_model(messages, json_mode, None).await
+    }
+
+    pub async fn chat_with_model(
+        &mut self,
+        messages: Vec<Value>,
+        json_mode: bool,
+        model_override: Option<&str>,
+    ) -> Result<(String, String, TokenUsage), String> {
         let url = format!(
             "{}/chat/completions",
             self.config.api_base.trim_end_matches('/')
         );
 
+        let target_model = model_override
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&self.config.model)
+            .to_string();
+
         let mut payload = json!({
-            "model": self.config.model,
+            "model": target_model,
             "messages": messages,
             "max_tokens": 1400,
             "temperature": 0.0
@@ -510,7 +538,8 @@ impl LlmClient {
                     if lower.contains("content must be a string") && has_image_content(&messages) {
                         self.vision_supported = false;
                         let text_only = strip_images(&messages);
-                        return Box::pin(self.chat(text_only, json_mode)).await;
+                        return Box::pin(self.chat_with_model(text_only, json_mode, model_override))
+                            .await;
                     }
                     // Fallback 2: model doesn't support response_format=json_object -> retry plain
                     if json_mode
@@ -518,7 +547,8 @@ impl LlmClient {
                             || lower.contains("json_object")
                             || code == 400)
                     {
-                        return Box::pin(self.chat(messages, false)).await;
+                        return Box::pin(self.chat_with_model(messages, false, model_override))
+                            .await;
                     }
                     // Retry transient rate-limit / server errors with exponential backoff
                     if code == 429 || code >= 500 {
@@ -942,9 +972,49 @@ fn format_compact_element(el: &eyes::UIElement, mon: &capture::MonitorInfo) -> S
     let ny = (((cy - mon.top) as f64 / mon.height.max(1) as f64) * 1000.0)
         .round()
         .clamp(0.0, 1000.0) as i32;
-    format!("{}:{} \"{}\" @({nx},{ny}){tag}", el.id, el.kind, truncated)
+    let val_part = if !el.value.is_empty() && el.value != truncated {
+        format!(" val={:?}", el.value)
+    } else {
+        String::new()
+    };
+    format!(
+        "{}:{} \"{}\"{} @({nx},{ny}){tag}",
+        el.id, el.kind, truncated, val_part
+    )
 }
 
+fn thumb_diff_ratio(a: &[u8], b: &[u8]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 1.0;
+    }
+    a.iter()
+        .zip(b.iter())
+        .filter(|(x, y)| x.abs_diff(**y) > 10)
+        .count() as f32
+        / a.len() as f32
+}
+
+fn is_non_gui_action(kind: &str) -> bool {
+    matches!(
+        kind,
+        "write_file"
+            | "read_file"
+            | "read_page"
+            | "fetch_url"
+            | "download_file"
+            | "run_command"
+            | "list_dir"
+            | "list_windows"
+            | "unzip_file"
+            | "create_docx"
+            | "create_pdf"
+            | "create_midi"
+            | "screenshot"
+            | "wait"
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_user_prompt(
     goal: &str,
     obs: &Observation,
@@ -952,6 +1022,8 @@ fn build_user_prompt(
     memory: &TaskMemory,
     playbook_tips: &str,
     loop_warning: Option<&str>,
+    change_note: Option<&str>,
+    owned_windows: &[String],
     downloads_status: &str,
     last_read_text: Option<&str>,
     max_elements: usize,
@@ -1017,9 +1089,21 @@ fn build_user_prompt(
         Some(t) if !t.trim().is_empty() => format!("\nTool / Page output:\n{t}\n"),
         _ => String::new(),
     };
+    let change_block = match change_note {
+        Some(c) if !c.trim().is_empty() => format!("\nSINCE YOUR LAST ACTION: {c}\n"),
+        _ => String::new(),
+    };
+    let owned_block = if owned_windows.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nWindows YOU launched (close these when finished; never close user windows): {}\n",
+            owned_windows.join(" | ")
+        )
+    };
 
     format!(
-        "Goal: {goal}\nActive window: {:?}\nMonitor: {}x{} (offset {},{}){}\nDownloads folder: {}{}{}{}\n\nTask Memory:\n{}{}\nRecent steps:\n{}\n\nUI elements:\n{}\n\nReturn ONLY ONE JSON action object.",
+        "Goal: {goal}\nActive window: {:?}\nMonitor: {}x{} (offset {},{}){}\nDownloads folder: {}{}{}{}{}{}\n\nTask Memory:\n{}{}\nRecent steps:\n{}\n\nUI elements:\n{}\n\nReturn ONLY ONE JSON object with observe, check, plan, expected, action.",
         s.window_title,
         s.monitor.width,
         s.monitor.height,
@@ -1028,6 +1112,8 @@ fn build_user_prompt(
         loading_note,
         downloads_status,
         elev_warn,
+        change_block,
+        owned_block,
         loop_block,
         pb_block,
         mem_block,
@@ -1159,6 +1245,10 @@ pub fn describe_action(action: &Value, obs: &Observation) -> String {
             let n = action["steps"].as_array().map(|a| a.len()).unwrap_or(0);
             format!("Running batch ({n} actions)")
         }
+        "screenshot" => format!(
+            "Taking screenshot {:?}",
+            action["path"].as_str().unwrap_or("Pictures/Screenshots")
+        ),
         "read_page" => "Reading page text...".into(),
         "list_windows" => "Listing open windows...".into(),
         "focus_window" => format!(
@@ -1390,7 +1480,14 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
                 hands::press_key("enter").or_else(map_h)?;
                 Ok(format!("type_text({text:?}) + enter"))
             } else {
-                Ok(format!("type_text({text:?})"))
+                // Quick UIA ValuePattern readback so the LLM immediately sees what landed in the field
+                // (prevents 1080 -> 10801080 / 300000px surprises!).
+                hands::sleep_abortable(Duration::from_millis(60)).or_else(map_h)?;
+                if let Some(val) = eyes::read_focused_value() {
+                    Ok(format!("type_text({text:?}) [field now={val:?}]"))
+                } else {
+                    Ok(format!("type_text({text:?})"))
+                }
             }
         }
         "press_key" => {
@@ -1439,8 +1536,9 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
             if steps.is_empty() {
                 return Err(Err("batch `steps` array cannot be empty".into()));
             }
+            let initial_win = eyes::active_window_title();
             let mut ran = 0usize;
-            for sub in steps.iter().take(25) {
+            for sub in steps.iter().take(8) {
                 let sub_kind = sub["action"].as_str().unwrap_or("").to_ascii_lowercase();
                 if sub_kind == "batch" {
                     return Err(Err("Nested batch actions are not allowed".into()));
@@ -1448,8 +1546,31 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
                 execute_action(sub, obs)?;
                 ran += 1;
                 hands::sleep_abortable(Duration::from_millis(45)).or_else(map_h)?;
+                // Safety guard: abort mid-batch if a dialog, popup, or tab stole foreground focus!
+                let cur_win = eyes::active_window_title();
+                if !initial_win.is_empty() && !cur_win.is_empty() && cur_win != initial_win {
+                    return Ok(format!(
+                        "batch({ran} actions; stopped early because active window changed to {cur_win:?})"
+                    ));
+                }
             }
             Ok(format!("batch({ran} actions)"))
+        }
+        "screenshot" => {
+            let p = action["path"].as_str();
+            let region = action.get("region").and_then(|v| v.as_array()).and_then(|arr| {
+                if arr.len() == 4 {
+                    Some([
+                        arr[0].as_f64()?,
+                        arr[1].as_f64()?,
+                        arr[2].as_f64()?,
+                        arr[3].as_f64()?,
+                    ])
+                } else {
+                    None
+                }
+            });
+            tools::take_screenshot(p, region, Some(&obs.summary.monitor)).map_err(Err)
         }
         "read_page" => Ok("read_page".into()),
         "list_windows" => tools::list_windows().map_err(Err),
@@ -1559,6 +1680,13 @@ where
     let mut last_sig: Option<(String, String)> = None;
     let mut repeat_count: usize = 0;
     let mut run_tokens: u64 = 0;
+    let mut prev_thumb: Option<Vec<u8>> = None;
+    let mut prev_el_sigs: HashSet<String> = HashSet::new();
+    let mut prev_action_kind = String::new();
+    let mut idle_streak: usize = 0;
+    let mut consecutive_errors: usize = 0;
+    let mut done_rejections: usize = 0;
+    let mut owned_windows: Vec<String> = Vec::new();
 
     emit_event(StepEvent {
         kind: "started".into(),
@@ -1702,7 +1830,7 @@ where
         let loop_warn_str = if repeat_count >= 1 {
             if let Some((_, prev_desc)) = &last_sig {
                 Some(format!(
-                    "You just did ({prev_desc}) and the window stayed {:?}. Do NOT repeat that exact action! Try `type_text`, `wait`, `scroll`, or a keyboard shortcut instead.",
+                    "You just did ({prev_desc}) and the window stayed {:?}. Do NOT repeat that exact action! Change approach immediately.",
                     obs.summary.window_title
                 ))
             } else {
@@ -1711,6 +1839,54 @@ where
         } else {
             None
         };
+
+        // Patch 3: Raw-screenshot visual diff + UI element diff + idle_streak (skips non-GUI tools!).
+        let cur_el_sigs: HashSet<String> = obs
+            .summary
+            .elements
+            .iter()
+            .map(|e| format!("{}:{}:{}", e.kind, e.name, e.value))
+            .collect();
+        let change_note = if step > 1 {
+            let ratio = prev_thumb
+                .as_ref()
+                .map(|p| thumb_diff_ratio(p, &obs.raw_thumb))
+                .unwrap_or(1.0);
+            let added: Vec<String> = cur_el_sigs
+                .difference(&prev_el_sigs)
+                .take(8)
+                .cloned()
+                .collect();
+            let removed: Vec<String> = prev_el_sigs
+                .difference(&cur_el_sigs)
+                .take(8)
+                .cloned()
+                .collect();
+            if is_non_gui_action(&prev_action_kind) {
+                idle_streak = 0;
+                format!(
+                    "Previous action `{prev_action_kind}` was a background/non-GUI tool (screen change {:.2}%).",
+                    ratio * 100.0
+                )
+            } else if ratio < 0.0005 && added.is_empty() && removed.is_empty() {
+                idle_streak += 1;
+                format!(
+                    "NO VISIBLE CHANGE since your last GUI action (x{idle_streak}). It likely did nothing. You MUST change approach!"
+                )
+            } else {
+                idle_streak = 0;
+                format!(
+                    "Screen changed {:.2}%. New UI: {:?}. Gone UI: {:?}",
+                    ratio * 100.0,
+                    added,
+                    removed
+                )
+            }
+        } else {
+            String::new()
+        };
+        prev_thumb = Some(obs.raw_thumb.clone());
+        prev_el_sigs = cur_el_sigs;
 
         let downloads_status = downloads.describe_changes();
         let playbook_tips = playbook.format_for_window(&obs.summary.window_title);
@@ -1721,6 +1897,12 @@ where
             &memory,
             &playbook_tips,
             loop_warn_str.as_deref(),
+            if change_note.is_empty() {
+                None
+            } else {
+                Some(change_note.as_str())
+            },
+            &owned_windows,
             &downloads_status,
             last_read_text.as_deref(),
             max_prompt_elems,
@@ -1743,9 +1925,18 @@ where
             json!({"role": "user", "content": user_content}),
         ];
 
+        // Optional dual-model planner: engage `planner_model` on Step 1, idle_streak >= 2, or 2+ errors.
+        let use_planner = !config.planner_model.trim().is_empty()
+            && (step == 1 || idle_streak >= 2 || consecutive_errors >= 2);
+        let step_model_override = if use_planner {
+            Some(config.planner_model.as_str())
+        } else {
+            None
+        };
+
         let t_llm = Instant::now();
         let chat_res = tokio::select! {
-            res = client.chat(messages, true) => res,
+            res = client.chat_with_model(messages, true, step_model_override) => res,
             _ = async {
                 loop {
                     if hands::is_aborted() {
@@ -1861,11 +2052,109 @@ where
             }
         };
         let kind = action["action"].as_str().unwrap_or("").to_ascii_lowercase();
-        let thought = action["thought"].as_str().unwrap_or("").to_string();
+        let thought = [
+            action["observe"].as_str().filter(|s| !s.trim().is_empty()),
+            action["check"].as_str().filter(|s| !s.trim().is_empty()),
+            action["thought"].as_str().filter(|s| !s.trim().is_empty()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" | ");
+        let expected = action["expected"].as_str().unwrap_or("").trim().to_string();
         let desc = describe_action(&action, &obs);
 
         // Update persistent TaskMemory whenever the model includes a "memory" delta (zero extra API calls!).
         memory.apply_update(step, action.get("memory"));
+
+        // Patch 4: Skeptical QA Verifier on `done` (max 2 rejections, skipped on dry_run).
+        if kind == "done" && !dry_run && done_rejections < 2 {
+            let claimed = action["summary"].as_str().unwrap_or("Goal completed.");
+            let recent_hist = if history.is_empty() {
+                "(none)".to_string()
+            } else {
+                let st = history.len().saturating_sub(8);
+                history[st..].join("\n")
+            };
+            let elems_brief: Vec<String> = obs
+                .summary
+                .elements
+                .iter()
+                .take(60)
+                .map(|e| format_compact_element(e, &obs.summary.monitor))
+                .collect();
+            let vq = format!(
+                "Goal: {goal}\nActive window: {:?}\nDownloads folder: {downloads_status}\nOwned windows launched by agent: {:?}\nRecent steps:\n{recent_hist}\n\nVisible UI elements (sample):\n{}\n\nThe agent claims it finished: {claimed}\nBe a strict, skeptical QA verifier. Using ONLY the screenshot, active window, UI elements, and recent tool outputs above, is the goal genuinely and cleanly achieved right now? Reply ONLY ONE JSON object: {{\"achieved\": true|false, \"evidence\": \"...\", \"missing\": \"...\"}}",
+                obs.summary.window_title,
+                owned_windows,
+                elems_brief.join("\n")
+            );
+            let v_user = if client.use_vision() {
+                let data_url =
+                    capture::encode_jpeg_data_url(&obs.annotated_image, img_max_w, img_quality)?;
+                json!([
+                    {"type": "text", "text": vq},
+                    {"type": "image_url", "image_url": {"url": data_url}}
+                ])
+            } else {
+                Value::String(vq)
+            };
+            let vmsgs = vec![
+                json!({"role": "system", "content": "You are a strict QA verifier. Output ONE valid JSON object only."}),
+                json!({"role": "user", "content": v_user}),
+            ];
+            emit_hud(HudState {
+                visible: true,
+                goal: goal.clone(),
+                step,
+                max_steps,
+                status: "Verifying goal completion...".into(),
+                state: "thinking".into(),
+            });
+            if let Ok((vraw, _, vu)) = client.chat_with_model(vmsgs, true, step_model_override).await {
+                run_tokens = run_tokens.saturating_add(vu.total_tokens);
+                if let Ok(v) = extract_json(&vraw) {
+                    if !v["achieved"].as_bool().unwrap_or(true) {
+                        done_rejections += 1;
+                        let missing = v["missing"]
+                            .as_str()
+                            .unwrap_or("Outcome not visibly verified on screen.");
+                        let rej_msg = format!(
+                            "Step {step}: you claimed done ({claimed:?}) but STRICT QA VERIFIER REJECTED IT (#{done_rejections}/2). Missing: {missing}"
+                        );
+                        history.push(rej_msg.clone());
+                        prev_action_kind = "verify_rejected".into();
+                        logger.record_step(RunStepLog {
+                            step,
+                            window_title: obs.summary.window_title.clone(),
+                            element_count: obs.summary.elements.len(),
+                            used_vision: obs.summary.used_vision,
+                            needs_elevation: obs.summary.needs_elevation,
+                            observe_ms: obs.summary.elapsed_ms,
+                            model_used: Some(used_model),
+                            llm_ms: Some(latency_ms),
+                            tokens_used: step_tokens,
+                            raw_response: Some(raw_resp),
+                            thought: Some(thought),
+                            action: Some(action),
+                            description: Some("done (verifier rejected)".into()),
+                            outcome: format!("VERIFIER REJECTED: {missing}"),
+                            screenshot: step_img,
+                            elements_sample: elem_sample,
+                        });
+                        emit_event(StepEvent {
+                            kind: "error".into(),
+                            step,
+                            max_steps,
+                            message: format!("QA Verifier rejected done: {missing}"),
+                            run_total_tokens: Some(run_tokens),
+                            ..Default::default()
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
 
         if kind == "done" {
             let raw_summary = action["summary"]
@@ -2134,6 +2423,55 @@ where
                 }
                 Err(e) => Err(Err(e)),
             }
+        } else if kind == "launch_app" {
+            // Patch 5: Track newly opened windows owned by Phantom so it closes them cleanly when finished.
+            let before = tokio::task::spawn_blocking(|| tools::list_windows().unwrap_or_default())
+                .await
+                .unwrap_or_default();
+            let t = action["target"].as_str().unwrap_or("").to_string();
+            let a = action["args"].as_str().map(str::to_string);
+            let res = tokio::task::spawn_blocking(move || tools::launch_app(&t, a.as_deref()))
+                .await
+                .map_err(|e| format!("launch_app join error: {e}"))?;
+            match res {
+                Ok(summary) => {
+                    // Esc-abortable 1.5s wait for launched window to register in Win32 EnumWindows
+                    if let Err(he) = tokio::task::spawn_blocking(|| {
+                        hands::sleep_abortable(Duration::from_millis(1500))
+                    })
+                    .await
+                    .map_err(|e| format!("launch wait join error: {e}"))?
+                    {
+                        Err(Ok(he))
+                    } else {
+                        let after = tokio::task::spawn_blocking(|| {
+                            tools::list_windows().unwrap_or_default()
+                        })
+                        .await
+                        .unwrap_or_default();
+                        let before_set: HashSet<&str> = before.lines().skip(1).collect();
+                        let new_wins: Vec<String> = after
+                            .lines()
+                            .skip(1)
+                            .filter(|l| !before_set.contains(l))
+                            .map(|l| l.trim().to_string())
+                            .collect();
+                        if !new_wins.is_empty() {
+                            for w in &new_wins {
+                                if !owned_windows.contains(w) && owned_windows.len() < 12 {
+                                    owned_windows.push(w.clone());
+                                }
+                            }
+                            last_read_text = Some(format!(
+                                "launch_app opened these windows (YOU OWN THEM — close when finished):\n{}",
+                                new_wins.join("\n")
+                            ));
+                        }
+                        Ok(summary)
+                    }
+                }
+                Err(e) => Err(Err(e)),
+            }
         } else if kind == "download_file" {
             let u = action["url"].as_str().unwrap_or("").to_string();
             let p = action["path"].as_str().map(str::to_string);
@@ -2149,9 +2487,20 @@ where
                 .map_err(|e| format!("Execute join error: {e}"))?
         };
 
+        prev_action_kind = kind.clone();
         match exec_res {
             Ok(summary) => {
-                let hist_line = format!("Step {step}: {desc} [{summary}] -> ok");
+                consecutive_errors = 0;
+                // Patch 2: Honest history — never tell the model an action "worked" before verifying the next screenshot!
+                let hist_line = if expected.is_empty() {
+                    format!(
+                        "Step {step}: {desc} [{summary}] -> executed (effect UNVERIFIED until you check the next screenshot)"
+                    )
+                } else {
+                    format!(
+                        "Step {step}: {desc} [{summary}] -> executed (effect UNVERIFIED); expected: {expected}"
+                    )
+                };
                 history.push(hist_line);
                 logger.record_step(RunStepLog {
                     step,
@@ -2213,6 +2562,7 @@ where
                 return Ok(false);
             }
             Err(Err(err_msg)) => {
+                consecutive_errors += 1;
                 history.push(format!("Step {step}: {desc} -> ERROR: {err_msg}"));
                 logger.record_step(RunStepLog {
                     step,
@@ -2324,6 +2674,7 @@ mod tests {
                 elapsed_ms: 0,
             },
             annotated_image: image::RgbImage::new(1, 1),
+            raw_thumb: Vec::new(),
         }
     }
 

@@ -2359,6 +2359,63 @@ pub fn create_midi(
     Ok(summary)
 }
 
+/// Capture a clean PNG screenshot of the active monitor (or an optional normalized `0..1000`
+/// `[nx1, ny1, nx2, ny2]` crop region) and save it directly to disk on any display resolution.
+pub fn take_screenshot(
+    path: Option<&str>,
+    region: Option<[f64; 4]>,
+    monitor: Option<&crate::capture::MonitorInfo>,
+) -> Result<String, String> {
+    let mon = match monitor {
+        Some(m) => m.clone(),
+        None => crate::capture::select_monitor_for_rect([0, 0, 100, 100]),
+    };
+    let img = crate::capture::capture_monitor(&mon)?;
+    let final_img = if let Some([nx1, ny1, nx2, ny2]) = region {
+        let w = img.width() as f64;
+        let h = img.height() as f64;
+        let x1 = ((nx1.clamp(0.0, 1000.0) / 1000.0) * w).round() as u32;
+        let y1 = ((ny1.clamp(0.0, 1000.0) / 1000.0) * h).round() as u32;
+        let x2 = ((nx2.clamp(0.0, 1000.0) / 1000.0) * w).round() as u32;
+        let y2 = ((ny2.clamp(0.0, 1000.0) / 1000.0) * h).round() as u32;
+        let (lx, rx) = (x1.min(x2), x1.max(x2).min(img.width()));
+        let (ty, by) = (y1.min(y2), y1.max(y2).min(img.height()));
+        if rx > lx + 4 && by > ty + 4 {
+            image::imageops::crop_imm(&img, lx, ty, rx - lx, by - ty).to_image()
+        } else {
+            img
+        }
+    } else {
+        img
+    };
+
+    let resolved = match path.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => resolve_path(p, Some("png"))?,
+        None => {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            resolve_path(&format!("Pictures/Screenshots/phantom_{stamp}.png"), Some("png"))?
+        }
+    };
+    ensure_parent_dir(&resolved)?;
+    final_img
+        .save(&resolved)
+        .map_err(|e| format!("Failed saving screenshot {}: {e}", resolved.display()))?;
+
+    let sz_kb = fs::metadata(&resolved)
+        .map(|m| m.len() as f64 / 1024.0)
+        .unwrap_or(0.0);
+    Ok(format!(
+        "Saved screenshot: {} ({}x{}, {:.1} KB)",
+        resolved.display(),
+        final_img.width(),
+        final_img.height(),
+        sz_kb
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2484,9 +2541,20 @@ mod tests {
         assert!(midi_bytes.starts_with(b"MThd"));
         assert!(midi_res.contains("30.0s"));
 
-        // 6. list_windows & run_command + safety blocklist
+        // 6. list_windows, resolve_path user dirs, take_screenshot & run_command + safety blocklist
         let wins = list_windows().expect("list_windows failed");
         assert!(wins.contains("[Open Windows"));
+        let desk = resolve_path("Desktop", None).expect("resolve Desktop failed");
+        assert!(desk.ends_with("Desktop"));
+        let shot_path = tmp.join("crop_shot.png");
+        let shot_res = take_screenshot(
+            Some(&shot_path.to_string_lossy()),
+            Some([100.0, 100.0, 400.0, 400.0]),
+            None,
+        )
+        .expect("take_screenshot failed");
+        println!("Screenshot test -> {shot_res}");
+        assert!(shot_path.is_file());
         let cmd_out = run_command("Write-Output 'PHANTOM_OK'", None, 10).expect("run_command failed");
         assert!(cmd_out.contains("PHANTOM_OK"));
         assert!(run_command("format c: /q", None, 5).is_err());
