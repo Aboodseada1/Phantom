@@ -4,6 +4,15 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v1.0.4] - Always-Visible Taskbar Prompt Section, Start Search Timing & Oscillation Loop Guard
+- **Always-Visible `[Taskbar]` Section (`src-tauri/src/brain.rs`)**:
+  - Updated `build_user_prompt()` to split active-window elements and `[Taskbar]` elements so heavy windows (e.g. Chrome with 150+ UIA controls) never truncate `Start`, `Google Chrome`, `File Explorer`, or pinned/running taskbar icons out of the LLM prompt (verified by `test_taskbar_never_truncated_in_heavy_window_prompt`).
+- **Windows 11 Start / SearchHost Timing (`src-tauri/src/brain.rs`)**:
+  - Added abortable settle delays when clicking `Start` / pressing `win` (450 ms), clicking Start's search pill (400 ms, skipping `ctrl+a` inside Start/Search), and after typing in Start/Search (650 ms settle for `press_enter: false`, 850 ms before Enter for `press_enter: true`) so Windows Search populates real app results instead of prematurely launching a default pinned app.
+  - Updated `SYSTEM_PROMPT_HUMAN` Rule 2 to type app names directly into Start with `"press_enter": false` and click the visible matching App result with the mouse.
+- **2-Step Oscillation Loop Detector (`src-tauri/src/brain.rs`)**:
+  - Tracks normalized `(window_title, action_key)` signatures over the last 4 steps so bouncing cycles (e.g. `Search -> XBOX -> Search -> XBOX` with changing OCR element IDs) trigger `OSCILLATION LOOP DETECTED` and immediately engage `planner_model`.
+
 ## [v1.0.3] - Default Human GUI Mode (Visible Mouse & Taskbar-First Control) + Hybrid Mode Toggle
 - **First-Class Execution Mode (`PHANTOM_EXEC_MODE=human|hybrid` in `brain.rs`, `App.tsx`, `types.ts`, `.env.example`)**:
   - Added **`Human GUI` mode as the default**, stripping and runtime-blocking headless CLI/shell bypass tools (`run_command`, `launch_app`, `fetch_url`, `download_file`, `focus_window`, `list_windows`) so Phantom visibly glides the real cursor to `[Taskbar]` icons, the Windows `Start` button, menus, tabs, and app buttons like a real human.

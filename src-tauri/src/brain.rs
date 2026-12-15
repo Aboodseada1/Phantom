@@ -50,7 +50,7 @@ Optional "memory" delta on any action (zero extra calls): {"plan":[...],"complet
 
 Human Operation Rules:
 1. ALWAYS ACT LIKE A VISIBLE HUMAN WITH THE MOUSE: Look at `[Taskbar]` FIRST! If the app you need (Chrome, File Explorer, Word, Photoshop, FL Studio, Notepad, etc.) is already on `[Taskbar]`, CLICK its `[Taskbar]` icon directly with the mouse.
-2. OPENING APPS NOT ON TASKBAR: Click the Windows `Start` button on `[Taskbar]` (or press `win`), wait for Start search, type the app name (e.g. "Settings", "Calculator", "Notepad", "Zorblax Studio"), and CLICK the matching app result with the mouse! If Start shows no matching installed app (only web results / no app), press `escape` to close Start and record it as not installed.
+2. OPENING APPS NOT ON TASKBAR: Click the Windows `Start` button on `[Taskbar]` (or press `win`). Once Start is open, use `type_text` WITHOUT clicking the search bar and with `"press_enter": false` (e.g. `{"action":"type_text","text":"Settings","press_enter":false}`) so Windows Search shows the real results on the next screenshot, then CLICK the matching App result with the mouse! (NEVER hit Enter blindly in Start before seeing the matching App result; if no installed app matches, e.g. "Zorblax Studio", press `escape` to close Start and record it as not installed.)
 3. DO EVERY GUI TASK VISIBLY: Open Settings by clicking Start -> Settings -> click Personalization/Colors (to check dark/light mode WITHOUT changing it) or System -> Display -> read resolution -> click `X` (Close). Create folders in File Explorer by clicking File Explorer on `[Taskbar]` -> Desktop -> New -> Folder. Browse Wikipedia/Google visually in a NEW Chrome tab (`+` button or `ctrl+t`). Compute in Calculator visibly. Type & save visibly in Notepad. Never bypass an app the user asked you to open!
 4. NEVER guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file). Always prefer clicking visible menus/buttons with the mouse.
 5. If "check" is "no" or NO VISIBLE CHANGE, change approach - NEVER repeat the same failed action. When history says `VERIFIED OK` for a file/doc tool, it ALREADY SUCCEEDED; never redo it, move straight to the next unfinished step!
@@ -1206,28 +1206,46 @@ fn build_user_prompt(
     let s = &obs.summary;
     let goal_lower = goal.to_ascii_lowercase();
 
-    let mut lines: Vec<String> = Vec::new();
+    let mut window_lines: Vec<String> = Vec::new();
+    let mut taskbar_lines: Vec<String> = Vec::new();
     for el in &s.elements {
         // Drop low-value empty UIA containers and noisy system tray icons to save tokens.
         if el.source == "window" && el.kind == "Document" && el.name.is_empty() {
             continue;
         }
-        if el.source == "taskbar" && is_low_value_tray_item(&el.name, &goal_lower) {
-            continue;
+        if el.source == "taskbar" {
+            if is_low_value_tray_item(&el.name, &goal_lower) {
+                continue;
+            }
+            taskbar_lines.push(format_compact_element(el, &s.monitor));
+        } else {
+            window_lines.push(format_compact_element(el, &s.monitor));
         }
-        lines.push(format_compact_element(el, &s.monitor));
     }
 
-    let shown = if lines.len() > max_elements {
-        format!(
-            "{}\n... ({} more truncated)",
-            lines[..max_elements].join("\n"),
-            lines.len() - max_elements
-        )
-    } else if lines.is_empty() {
+    // ALWAYS preserve all [Taskbar] icons (Start, Chrome, File Explorer, pinned/running apps)
+    // so heavy windows like Chrome never slice the taskbar out of the prompt!
+    let win_budget = max_elements.saturating_sub(taskbar_lines.len()).max(20);
+    let mut sections: Vec<String> = Vec::new();
+    if window_lines.len() > win_budget {
+        sections.push(format!(
+            "{}\n... ({} more window elements truncated)",
+            window_lines[..win_budget].join("\n"),
+            window_lines.len() - win_budget
+        ));
+    } else if !window_lines.is_empty() {
+        sections.push(window_lines.join("\n"));
+    }
+    if !taskbar_lines.is_empty() {
+        sections.push(format!(
+            "--- Taskbar Icons (always clickable with mouse) ---\n{}",
+            taskbar_lines.join("\n")
+        ));
+    }
+    let shown = if sections.is_empty() {
         "(no clickable UI elements detected)".to_string()
     } else {
-        lines.join("\n")
+        sections.join("\n")
     };
 
     let hist = if history.is_empty() {
@@ -1540,8 +1558,18 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
     match kind.as_str() {
         "click" => {
             let pt = resolve_target(action, obs).map_err(Err)?;
+            let is_start_btn = action
+                .get("id")
+                .and_then(|v| v.as_u64())
+                .and_then(|id| obs.get_element(id as usize))
+                .map(|el| el.source == "taskbar" && el.name.trim().eq_ignore_ascii_case("start"))
+                .unwrap_or(false);
             let (ox, oy) = pt.map(|(x, y)| (Some(x), Some(y))).unwrap_or((None, None));
             hands::click_with_modifiers(ox, oy, "left", 1, &mods, None).or_else(map_h)?;
+            if is_start_btn {
+                // Let Windows 11 Start menu finish its open animation before capturing next frame.
+                hands::sleep_abortable(Duration::from_millis(450)).or_else(map_h)?;
+            }
             Ok(match pt {
                 Some((x, y)) => format!("click({x}, {y})"),
                 None => "click()".into(),
@@ -1620,33 +1648,42 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
         }
         "type_text" => {
             let text = action["text"].as_str().unwrap_or("");
+            let win_l = obs.summary.window_title.trim().to_ascii_lowercase();
+            let is_win_search = win_l == "search" || win_l == "start";
             if let Some((x, y)) = resolve_target(action, obs).map_err(Err)? {
                 hands::click(Some(x), Some(y), None).or_else(map_h)?;
-                hands::sleep_abortable(Duration::from_millis(120)).or_else(map_h)?;
+                // Windows 11 Start -> SearchHost transition needs ~400ms after clicking the Search pill.
+                let click_settle_ms = if is_win_search { 400 } else { 120 };
+                hands::sleep_abortable(Duration::from_millis(click_settle_ms)).or_else(map_h)?;
                 // Smart single-line auto-clear:
                 // - Respect explicit `"clear": true/false` when provided.
+                // - Never send Ctrl+A inside Windows Start/Search (breaks SearchHost input).
                 // - Otherwise auto-Ctrl+A on SINGLE-LINE fields (e.g. Address/Search/File name bars
                 //   or dialog inputs like Photoshop Width/Height with height <= 52px), while NEVER
                 //   wiping multi-line document editors like Word ("Page N content"), Notepad, or Notion!
-                let should_select_all = match action.get("clear").and_then(|v| v.as_bool()) {
-                    Some(explicit) => explicit,
-                    None => action
-                        .get("id")
-                        .and_then(|v| v.as_u64())
-                        .and_then(|id| obs.get_element(id as usize))
-                        .map(|el| {
-                            let height = (el.rect[3] - el.rect[1]).abs();
-                            let name_l = el.name.to_ascii_lowercase();
-                            let is_compact_input = height > 0 && height <= 52;
-                            let is_single_line = height > 0 && height < 80;
-                            let is_bar = name_l.contains("address")
-                                || name_l.contains("search")
-                                || name_l.contains("file name")
-                                || name_l.contains("open:");
-                            (el.kind == "Edit" && is_compact_input)
-                                || (is_single_line && (is_bar || el.kind == "ComboBox"))
-                        })
-                        .unwrap_or(false),
+                let should_select_all = if is_win_search {
+                    false
+                } else {
+                    match action.get("clear").and_then(|v| v.as_bool()) {
+                        Some(explicit) => explicit,
+                        None => action
+                            .get("id")
+                            .and_then(|v| v.as_u64())
+                            .and_then(|id| obs.get_element(id as usize))
+                            .map(|el| {
+                                let height = (el.rect[3] - el.rect[1]).abs();
+                                let name_l = el.name.to_ascii_lowercase();
+                                let is_compact_input = height > 0 && height <= 52;
+                                let is_single_line = height > 0 && height < 80;
+                                let is_bar = name_l.contains("address")
+                                    || name_l.contains("search")
+                                    || name_l.contains("file name")
+                                    || name_l.contains("open:");
+                                (el.kind == "Edit" && is_compact_input)
+                                    || (is_single_line && (is_bar || el.kind == "ComboBox"))
+                            })
+                            .unwrap_or(false),
+                    }
                 };
                 if should_select_all {
                     hands::press_key("ctrl+a").or_else(map_h)?;
@@ -1660,12 +1697,19 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
                 hands::type_text(text, 20).or_else(map_h)?;
             }
             if action["press_enter"].as_bool().unwrap_or(false) {
+                if is_win_search {
+                    // Wait for Windows 11 Search results to update so Enter doesn't launch a default pinned app!
+                    hands::sleep_abortable(Duration::from_millis(850)).or_else(map_h)?;
+                }
                 hands::press_key("enter").or_else(map_h)?;
+                if is_win_search {
+                    hands::sleep_abortable(Duration::from_millis(500)).or_else(map_h)?;
+                }
                 Ok(format!("type_text({text:?}) + enter"))
             } else {
-                // Quick UIA ValuePattern readback so the LLM immediately sees what landed in the field
-                // (prevents 1080 -> 10801080 / 300000px surprises!).
-                hands::sleep_abortable(Duration::from_millis(60)).or_else(map_h)?;
+                // In Windows Start/Search, wait 650ms so the next screenshot already shows loaded search results.
+                let settle_ms = if is_win_search { 650 } else { 60 };
+                hands::sleep_abortable(Duration::from_millis(settle_ms)).or_else(map_h)?;
                 if let Some(val) = eyes::read_focused_value() {
                     Ok(format!("type_text({text:?}) [field now={val:?}]"))
                 } else {
@@ -1684,6 +1728,9 @@ fn execute_action(action: &Value, obs: &Observation) -> Result<String, Result<Ha
                 if i + 1 < repeat {
                     hands::sleep_abortable(Duration::from_millis(60)).or_else(map_h)?;
                 }
+            }
+            if combo.trim().eq_ignore_ascii_case("win") {
+                hands::sleep_abortable(Duration::from_millis(450)).or_else(map_h)?;
             }
             Ok(format!("press_key({combo:?} x{repeat})"))
         }
@@ -1862,6 +1909,8 @@ where
     let mut downloads = DownloadsTracker::new();
     let mut last_read_text: Option<String> = None;
     let mut last_sig: Option<(String, String)> = None;
+    let mut recent_cycle_sigs: Vec<(String, String)> = Vec::new();
+    let mut cycle_loop_detected = false;
     let mut repeat_count: usize = 0;
     let mut run_tokens: u64 = 0;
     let mut prev_thumb: Option<Vec<u8>> = None;
@@ -2013,7 +2062,12 @@ where
             ..Default::default()
         });
 
-        let loop_warn_str = if repeat_count >= 1 {
+        let loop_warn_str = if cycle_loop_detected {
+            Some(format!(
+                "OSCILLATION LOOP DETECTED! You repeated the exact same action cycle on {:?} without advancing the goal. You MUST try a different approach (e.g. type with press_enter:false and click the visible result, or click a different control).",
+                obs.summary.window_title
+            ))
+        } else if repeat_count >= 1 {
             if let Some((_, prev_desc)) = &last_sig {
                 Some(format!(
                     "You just did ({prev_desc}) and the window stayed {:?}. Do NOT repeat that exact action! Change approach immediately.",
@@ -2123,7 +2177,11 @@ where
             .filter(|&&s| step.saturating_sub(s) <= 4)
             .count();
         let use_planner = !config.planner_model.trim().is_empty()
-            && (step == 1 || idle_streak >= 2 || consecutive_errors >= 2 || recent_errs >= 2);
+            && (step == 1
+                || idle_streak >= 2
+                || consecutive_errors >= 2
+                || recent_errs >= 2
+                || cycle_loop_detected);
         let step_model_override = if use_planner {
             Some(config.planner_model.as_str())
         } else {
@@ -2519,6 +2577,30 @@ where
         } else {
             last_sig = Some(cur_sig);
             repeat_count = 0;
+        }
+        // Detect 2-step oscillation loops (e.g. Search -> XBOX -> Search -> XBOX with flickering OCR IDs).
+        let cycle_key = match kind.as_str() {
+            "type_text" => format!(
+                "type_text:{}",
+                action["text"].as_str().unwrap_or("").trim().to_ascii_lowercase()
+            ),
+            "press_key" => format!(
+                "press_key:{}",
+                action["combo"].as_str().unwrap_or("").trim().to_ascii_lowercase()
+            ),
+            "click" => desc.to_ascii_lowercase(),
+            _ => format!("{kind}:{desc}"),
+        };
+        let cycle_sig = (obs.summary.window_title.trim().to_ascii_lowercase(), cycle_key);
+        cycle_loop_detected = kind != "write_file"
+            && recent_cycle_sigs
+                .iter()
+                .rev()
+                .take(4)
+                .any(|prev| prev == &cycle_sig);
+        recent_cycle_sigs.push(cycle_sig);
+        if recent_cycle_sigs.len() > 8 {
+            recent_cycle_sigs.remove(0);
         }
 
         emit_hud(HudState {
@@ -2987,5 +3069,42 @@ mod tests {
         assert!(!SYSTEM_PROMPT_HUMAN.contains("run_command:"));
         assert!(!SYSTEM_PROMPT_HUMAN.contains("launch_app:"));
         assert!(SYSTEM_PROMPT_HYBRID.contains("run_command:"));
+    }
+
+    #[test]
+    fn test_taskbar_never_truncated_in_heavy_window_prompt() {
+        let mut obs = dummy_obs(0, 0, 2560, 1440);
+        obs.summary.window_title = "Google Chrome".into();
+        for i in 1..=140 {
+            obs.summary.elements.push(eyes::UIElement {
+                id: i,
+                kind: "Button".into(),
+                name: format!("Tab {i}"),
+                value: String::new(),
+                rect: [i as i32 * 10, 10, i as i32 * 10 + 40, 40],
+                source: "window".into(),
+            });
+        }
+        obs.summary.elements.push(eyes::UIElement {
+            id: 141,
+            kind: "Button".into(),
+            name: "Start".into(),
+            value: String::new(),
+            rect: [20, 1390, 60, 1430],
+            source: "taskbar".into(),
+        });
+        obs.summary.elements.push(eyes::UIElement {
+            id: 142,
+            kind: "Button".into(),
+            name: "File Explorer".into(),
+            value: String::new(),
+            rect: [120, 1390, 160, 1430],
+            source: "taskbar".into(),
+        });
+        let mem = TaskMemory::new(1, "Test");
+        let prompt = build_user_prompt("Test", &obs, &[], &mem, "", None, None, &[], "none", None, 75);
+        assert!(prompt.contains("141:Button \"Start\""));
+        assert!(prompt.contains("142:Button \"File Explorer\""));
+        assert!(prompt.contains("[Taskbar]"));
     }
 }
