@@ -12,9 +12,10 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 │  ┌──────────────────────────────┐   ┌────────────────────────────────┐  │
 │  │  Main Control Center (React) │   │ Fullscreen Spotlight (Hud.tsx) │  │
 │  │  - Mission Goal & Presets    │   │ - Dark vignette + bright mouse │  │
-│  │  - Live Feed & Token Counter │   │ - set_ignore_cursor_events     │  │
-│  │  - Vision/Controls/Mem/Click │   │ - WS_EX_TRANSPARENT|NOACTIVATE │  │
-│  │  - Settings (Rules/ACE/Dev)  │   │ - WDA_EXCLUDEFROMCAPTURE       │  │
+│  │  - Live Feed & Token Counter │   │ - Bottom-right animated pill   │  │
+│  │  - Vision/Controls/Mem/Click │   │ - set_ignore_cursor_events     │  │
+│  │  - Settings (Rules/ACE/Dev)  │   │ - WS_EX_TRANSPARENT|NOACTIVATE │  │
+│  │                              │   │ - WDA_EXCLUDEFROMCAPTURE       │  │
 │  └──────────────┬───────────────┘   └───────────────▲────────────────┘  │
 │                 │ Tauri invoke / events              │ Native-Hz IPC    │
 │  ┌──────────────▼────────────────────────────────────┴───────────────┐  │

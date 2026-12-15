@@ -60,8 +60,16 @@
    - Fuses OCR text onto OmniParser button boxes (`[Vision]`), preserves unnamed icon buttons (`[Icon]`), keeps non-numeric unmatched OCR text (`[OCR]`), and deduplicates against UIA via IoU & center-containment.
    - Auto-triggers when active window is elevated, has `< 10` UIA controls, `< 4%` interior area coverage, or `< 5` UIA controls in the content viewport below a 165 px browser toolbar.
 
-### 4. Fullscreen Spotlight Overlay (`Hud.tsx`, `lib.rs`)
+### 4. Fullscreen Spotlight Overlay & Bottom-Right Animated Status Pill (`Hud.tsx`, `styles.css`, `lib.rs`)
 - Replaces any intrusive top bar with a **fullscreen dark vignette** where **only the area around the real mouse cursor stays bright** (no cursor circle outline, DPI-scaled accurately via `devicePixelRatio`).
+- **Compact Bottom-Right Animated Status Pill** (`bottom-16 right-5`, sitting cleanly above the taskbar on any display/DPI):
+  - **Auto-Transparent Execution**: Smoothly fades down to ghost-transparent (`opacity: 0.34`, `scale(0.96)`) while Phantom is actively executing actions (`Doing`), drops to ultra-transparent (`opacity: 0.12`) whenever the cursor moves within 240 px of the pill, and snaps crisp (`opacity: 0.95`) on `Done` / `Failed` / `Stopped` for 1.05 s before hiding.
+  - **State-Specific GPU-Composited Animations**:
+    - **Scanning (`observing`, cyan)**: Radar sweep arc + expanding ripple ring + glass shimmer sweep.
+    - **Thinking (`thinking`, violet)**: Dual counter-rotating neural orbit rings + bouncing 3-dot pulse + live micro equalizer bars.
+    - **Verifying (`verifying`, teal)**: QA shield pulse + spinning verification ring + equalizer bars.
+    - **Doing (`acting`, amber)**: Fast kinetic energy ring + ripple + lightning glyph + micro equalizer bars.
+    - **Done / Failed / Stopped**: Crisp checkmark / cross badge.
 - Tracked at your display's native refresh rate (`1000 / primary_refresh_hz` ms).
 - 100% click-through (`hud.set_ignore_cursor_events(true)` + `WS_EX_TRANSPARENT`), non-focus-stealing (`WS_EX_NOACTIVATE`), capture-excluded (`WDA_EXCLUDEFROMCAPTURE` — invisible to `BitBlt` screenshots).
 - Shrinks to `1×1` when hidden to free the GPU compositor surface, and exits cleanly when the main window closes.

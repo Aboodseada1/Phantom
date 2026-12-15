@@ -4,6 +4,12 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.9.1] — Bottom-Right Animated Status Pill (Auto-Transparent Execution & State Animations)
+- **Bottom-Right Glassmorphic Status Pill (`src/Hud.tsx`, `src/styles.css`, `src-tauri/src/brain.rs`, `src-tauri/src/lib.rs`)**:
+  - Added a sleek, compact floating status pill anchored in the bottom-right corner above the taskbar (`bottom-16 right-5`, click-through, non-focus-stealing, capture-excluded via `WDA_EXCLUDEFROMCAPTURE`).
+  - **Auto-Transparent When Executing**: Fades smoothly to ghost-transparent (`opacity: 0.34`, `scale(0.96)`) while actively executing an action (`Doing`), fades further to `opacity: 0.12` whenever Phantom's cursor glides within 240 px of the pill (DPI-aware across any display resolution), and snaps cleanly to `opacity: 0.95` for 1.05 s on `Done` / `Failed` / `Stopped`.
+  - **Distinct GPU-Composited Animations**: Cyan radar sweep (`Scanning`), dual counter-rotating violet/cyan neural orbit rings + 3-dot pulse + micro equalizer (`Thinking`), teal shield pulse (`Verifying` QA check), fast amber kinetic ring + ripple + lightning bolt + equalizer (`Doing`), plus subtle animated shimmer sweep across active states.
+
 ## [v0.9] — Reasoning & Verification Loop Overhaul (`Observe→Check→Plan→Expected`, Raw Visual Diff, QA Verifier, Window Ownership, `ValuePattern` Readback & `screenshot`)
 - **Patch 1 — Structured Reasoning Schema (`brain.rs`)**:
   - Upgraded the LLM JSON contract to `observe → check → plan → expected → action` (backwards-compatible with `thought`), forcing verification of the previous step before acting.

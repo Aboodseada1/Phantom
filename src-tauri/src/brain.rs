@@ -2109,7 +2109,7 @@ where
                 step,
                 max_steps,
                 status: "Verifying goal completion...".into(),
-                state: "thinking".into(),
+                state: "verifying".into(),
             });
             if let Ok((vraw, _, vu)) = client.chat_with_model(vmsgs, true, step_model_override).await {
                 run_tokens = run_tokens.saturating_add(vu.total_tokens);

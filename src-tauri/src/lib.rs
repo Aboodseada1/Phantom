@@ -425,7 +425,7 @@ async fn start_goal(
         }
 
         if show_overlay {
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            tokio::time::sleep(Duration::from_millis(1050)).await;
             if !RUNNING.load(Ordering::SeqCst) {
                 hide_hud(&app_clone);
             }
