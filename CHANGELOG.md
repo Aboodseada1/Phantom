@@ -4,6 +4,16 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
 
 ---
 
+## [v0.9.2] — Fixed Vision Ceiling Downgrade Loop, Nested Action Unwrapping & Zero Screen Dimming
+- **Fixed 100% Blind-Proxy Loop (`brain.rs`)**:
+  - Diagnosed why `aaseada.com` routed every step of long prompts to blind `openai/gpt-oss-120b`: `qwen/qwen3.8-27b` on that proxy has a ~6,000-token per-request vision ceiling; crossing it caused HTTP 400 `"content must be a string"`, which previously triggered `self.vision_supported = false` permanently for the entire run!
+  - Compressed `SYSTEM_PROMPT` (~60% fewer tokens, zero lost rules/tools), tuned `image_budget()` (`balanced`: 1152 px JPEG + 75 elements, `eco`: 960 px + 50, `high`: 1440 px + 120), capped `last_read_text` injection at 2,400 chars, and set `max_tokens: 950` — keeping every turn safely at ~3.4K–4.5K tokens with full vision (~45% token savings!).
+  - Hardened `"content must be a string"` handling when `expecting_vision == true`: never silently kills `vision_supported`; instead trims user text (`shrink_user_text_in_payload`) and retries WITH the screenshot intact.
+- **Auto-Unwrap Nested Action JSON (`brain.rs`)**:
+  - Added `normalize_action_json()` in `extract_json()` so models emitting nested `{"observe":"...", "action":{"action":"run_command",...}}` flatten cleanly instead of failing with `Unknown action type: ""` (verified by unit test `test_nested_action_json_unwrapping`).
+- **Removed Screen Dimming (`src/Hud.tsx`)**:
+  - Removed the dark radial vignette overlay so the desktop stays at 100% full brightness at all times, keeping only a subtle 16 px perimeter aura and the compact bottom-right auto-transparent animated status pill.
+
 ## [v0.9.1] — Bottom-Right Animated Status Pill (Auto-Transparent Execution & State Animations)
 - **Bottom-Right Glassmorphic Status Pill (`src/Hud.tsx`, `src/styles.css`, `src-tauri/src/brain.rs`, `src-tauri/src/lib.rs`)**:
   - Added a sleek, compact floating status pill anchored in the bottom-right corner above the taskbar (`bottom-16 right-5`, click-through, non-focus-stealing, capture-excluded via `WDA_EXCLUDEFROMCAPTURE`).

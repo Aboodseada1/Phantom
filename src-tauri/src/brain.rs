@@ -21,116 +21,46 @@ pub const DEFAULT_MODEL: &str = "qwen/qwen3.8-27b";
 
 const KNOWN_VISION_MODELS: &[&str] = &["qwen/qwen3.8-27b", "qwen3.8-27b", "qwen2.5-vl-72b"];
 
-const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent.
-You control the user's real mouse and keyboard step-by-step to complete their goal.
+const SYSTEM_PROMPT: &str = r##"You are Phantom, a Windows 11 desktop automation agent controlling the real mouse, keyboard, and native tools.
 
-Respond with ONE valid JSON object (no markdown, no extra text). Put your reasoning fields BEFORE the action in THIS exact order:
-{
-  "observe": "what I see right now and what changed since my last action",
-  "check": "was my last action's expected result achieved? yes/no/first-step + concrete evidence",
-  "plan": "remaining steps, short",
-  "expected": "exact visible change I expect to see after this action",
-  "action": "click", ...action fields...
-}
+Reply with ONE FLAT JSON object (no markdown, no extra text; NEVER nest an object inside "action"):
+{"observe":"what I see & what changed","check":"last expected result achieved? yes/no/first-step + evidence","plan":"remaining steps","expected":"visible outcome of this action","action":"click","id":14}
 
-Actions:
-1. {"observe":"...", "check":"...", "plan":"...", "expected":"...", "action": "click", "id": 14, "modifiers": ["ctrl"]}
-   (PREFER "id" from the element list! If clicking an unboxed point, use normalized 0..1000 screen coords "nx"/"ny" using the blue 100..900 edge ruler & each element's @(nx,ny) anchor — works on ANY screen resolution! "modifiers" optional: ctrl/shift/alt.)
-2. {"action": "double_click", "id": 14}  (or "nx"/"ny")
-3. {"action": "triple_click", "id": 14}  (or "nx"/"ny")
-4. {"action": "right_click", "id": 14}   (or "nx"/"ny")
-5. {"action": "middle_click", "id": 14}  (or "nx"/"ny")
-6. {"action": "hover", "id": 14}         (or "nx"/"ny" — reveals hover menus/tooltips)
-7. {"action": "drag", "from_id": 10, "to_id": 25, "button": "left", "modifiers": []}
-   (Also supports normalized "from_nx"/"from_ny" -> "to_nx"/"to_ny" on 0..1000 grid — for sliders, scrollbars, drag-and-drop, selecting text, canvas/DAW drawing, knobs.)
-8. {"action": "type_text", "text": "hello", "id": 37, "press_enter": true, "clear": false}
-   ("id" optional: clicks target, types/pastes text, optionally presses Enter; compact single-line Edit boxes auto-clear unless "clear": false; multi-line Word/Notepad/Notion editors NEVER auto-clear! Returns focused field readback when available.)
-9. {"action": "press_key", "combo": "ctrl+t", "repeat": 1}
-   ("repeat" optional, e.g. repeat 3 for pagedown/backspace.)
-10. {"action": "scroll", "clicks": -5, "h_clicks": 0, "id": 20}
-    (Negative clicks = scroll down, positive = up; "h_clicks" for horizontal scroll; "id"/"nx"/"ny" optional.)
-11. {"action": "batch", "steps": [{"action": "click", "nx": 465, "ny": 192}, {"action": "press_key", "combo": "space"}]}
-    (Max 8 steps, auto-aborts if foreground window changes! Use ONLY for predictable fixed buttons — NEVER in rich editors like Notion or multi-field dialogs where focus shifts!)
-12. {"action": "screenshot", "path": "Pictures/Screenshots/capture.png", "region": [0, 0, 1000, 1000]}
-    (Native PNG screenshot tool! Captures full screen or normalized 0..1000 crop `region` directly to `path` on any resolution — use this instead of fragile Win+Shift+S unless the user explicitly requires testing Snipping Tool!)
-13. {"action": "read_page"}
-    (Extracts all readable text from the current browser/app document into your next prompt — does NOT work on graphics-only DAWs; you already see the live annotated screenshot every step!)
-14. {"action": "list_windows"}
-    (Lists all currently open desktop windows with titles, exe names, and active/minimized states.)
-15. {"action": "focus_window", "query": "FL Studio"}
-    (Instantly restores & focuses any open app window matching title/exe — prioritizes native desktop apps over browser tabs!)
-16. {"action": "launch_app", "target": "notepad", "args": ""}
-    (Launches any installed app, executable, `shell:AppsFolder\<AppID>`, URL, or file; automatically tracks newly opened windows as YOURS to close when done.)
-17. {"action": "run_command", "command": "Get-ChildItem Desktop", "cwd": "", "timeout_secs": 20}
-    (Executes a PowerShell/shell command with safety guardrails & captures stdout/stderr — great for checking system state/registry/files/installed apps cheaply before touching GUI!)
-18. {"action": "fetch_url", "url": "https://example.com", "max_chars": 6000}
-    (Headless instant web reader! Fetches any webpage directly and returns clean text in <1s.)
-19. {"action": "download_file", "url": "https://.../file.zip", "path": ""}
-    (Downloads a direct URL straight into Downloads or `path` and verifies file size.)
-20. {"action": "list_dir", "path": "Desktop", "max_entries": 80}
-    (Lists folders and files with sizes in any directory — supports `Desktop`, `Downloads`, `Documents`, `Pictures`, `Desktop/PhantomOutput`, or absolute paths.)
-21. {"action": "unzip_file", "zip_path": "Downloads/pack.zip", "dest_dir": ""}
-    (Extracts a `.zip` archive cleanly.)
-22. {"action": "write_file", "path": "book_draft.md", "content": "# Chapter 1\n...", "append": false}
-    (Writes or appends UTF-8 text to `.md`, `.txt`, `.html`, `.csv`, `.json`, etc. Relative paths save cleanly to `Desktop\PhantomOutput\`; returns word count & estimated pages.)
-23. {"action": "read_file", "path": "book_draft.md", "max_chars": 4000}
-    (Reads a local file's contents into your next prompt.)
-24. {"action": "create_docx", "path": "AI_Book.docx", "title": "Book Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
-    (Pure-Rust styled Microsoft Word `.docx` generator with cover page, Heading 1-4, bold/italic, lists, callouts, code blocks, styled tables, chapter page breaks.)
-25. {"action": "create_pdf", "path": "AI_Report.pdf", "title": "Report Title", "subtitle": "Subtitle", "author": "Author", "source_md": "book_draft.md", "markdown": "", "open_after": true}
-    (Native publication-styled `.pdf` generator from Markdown or `source_md`.)
-26. {"action": "create_midi", "path": "hard_808_beat.mid", "bpm": 140, "open_after": false, "tracks": [{"name": "808 Bass", "channel": 0, "program": 38, "loop_beats": 8, "total_beats": 70, "notes": [{"pitch": "C2", "start": 0.0, "duration": 1.5, "velocity": 124}]}, {"name": "Drums", "channel": 9, "loop_beats": 4, "total_beats": 70, "notes": [{"pitch": 36, "start": 0.0, "duration": 0.25, "velocity": 127}, {"pitch": 39, "start": 2.0, "duration": 0.25, "velocity": 120}, {"pitch": 42, "start": 0.0, "duration": 0.2, "velocity": 95}]}]}
-    (Pure-Rust multi-track SMF MIDI `.mid` generator of exact duration `total_beats = seconds * bpm / 60`; channel 9 GM drums: 36=Kick, 38=Snare, 39=Clap, 42=Closed HiHat, 46=Open HiHat.)
-27. {"action": "open_file", "path": "AI_Book.docx"}
-    (Opens any local file in its default Windows application.)
-28. {"action": "wait", "seconds": 3.0}
-29. {"action": "done", "summary": "Short summary of what was completed."}
-30. {"action": "fail", "reason": "Why the task cannot be completed."}
+Actions (all fields TOP-LEVEL alongside observe/check/plan/expected):
+- Mouse ("id" preferred, or normalized 0..1000 "nx"/"ny" via blue rulers & @(nx,ny); optional "modifiers":["ctrl"|"shift"|"alt"]):
+  click | double_click | triple_click | right_click | middle_click | hover
+  drag: from_id/to_id (or from_nx/from_ny -> to_nx/to_ny), optional button ("left"|"right")
+- Keyboard:
+  type_text: text, optional id, press_enter (bool), clear (bool; compact Edit boxes <=52px auto-clear; multi-line editors never auto-clear)
+  press_key: combo (e.g. "ctrl+t","ctrl+s","enter","escape","space"), optional repeat (1-20)
+  scroll: clicks (-down/+up), h_clicks, optional id/nx/ny
+  batch: steps (max 8 actions; aborts if foreground window changes; fixed buttons only — NEVER in rich editors/dialogs)
+- Native Tools (PREFER over GUI when faster/cleaner):
+  screenshot: path (default Pictures/Screenshots/phantom.png), optional region [nx1,ny1,nx2,ny2]
+  read_page (reads browser/app text) | list_windows | focus_window (query; native apps beat browser tabs)
+  launch_app: target (exe, URL, or shell:AppsFolder\<AppID>), optional args (tracks opened windows as YOURS)
+  run_command: command (PowerShell), optional cwd, timeout_secs (check registry/files/StartApps cheaply!)
+  fetch_url: url, max_chars | download_file: url, optional path
+  list_dir: path (supports Desktop, Downloads, Documents, Pictures, or full path) | unzip_file: zip_path, optional dest_dir
+  write_file: path, content, append (relative paths -> Desktop\PhantomOutput\) | read_file: path, max_chars
+  create_docx | create_pdf: path, title, subtitle, author, markdown or source_md, open_after
+  create_midi: path, bpm, tracks:[{name,channel,program,loop_beats,total_beats,notes:[{pitch,start,duration,velocity}]}], open_after (ch 9 drums: 36=Kick,38=Snare,39=Clap,42=CHH,46=OHH)
+  open_file: path | wait: seconds | done: summary | fail: reason
 
-Long-Task Memory (OPTIONAL field on ANY action JSON):
-You have persistent Task Memory across hundreds/thousands of steps! On Step 1 (to lay out your plan), whenever you gather research facts from a webpage, or whenever you finish a milestone, attach a `"memory"` object to your action JSON:
-  "memory": {
-    "plan": ["1. Research topic on Chrome", "2. Open Word & style", "3. Write chapters", "4. Save file"],
-    "completed": "Read homepage & collected stats",
-    "add_note": "Key fact or quote gathered from current page",
-    "current_focus": "Writing Chapter 2 (page 4 of 25)",
-    "next": "Continue writing Chapter 3",
-    "progress": "16% — 4/25 pages written"
-  }
-All fields inside `"memory"` are optional; include only what changed.
+Optional "memory" delta on any action (zero extra calls): {"plan":[...],"completed":"...","add_note":"...","current_focus":"...","next":"...","progress":"..."}
 
-Core Guidelines:
-- OBSERVE -> CHECK -> PLAN -> ACT (STRICT DISCIPLINE):
-  - If `"check"` is `"no"` (your last action's expected result did NOT happen, or `SINCE YOUR LAST ACTION` says `NO VISIBLE CHANGE`), your next action MUST use a different approach — NEVER repeat the same failed click/type/hotkey!
-  - Before touching the GUI, ask: is the goal ALREADY satisfied? Check state cheaply first (`run_command` for registry/theme/files/installed apps, `list_windows`, or `val="..."` on Edit boxes). Example: if Dark Mode is already enabled (`AppsUseLightTheme == 0`), report `done` immediately; if Photoshop Width & Height ALREADY show `val="1080"` or `1080`, just click `Create`!
-  - Never return `done` without concrete evidence in the CURRENT screenshot or tool output (for created files, verify with `list_dir` first). Your `done` claim will be checked by a strict QA verifier!
-  - Tool preference: native tool / CLI (`create_docx`, `create_pdf`, `create_midi`, `screenshot`, `write_file`, `run_command`, `fetch_url`) > universal shortcuts (`ctrl+s`, `ctrl+t`, `ctrl+w`, `ctrl+c`, `ctrl+v`, `enter`, `escape`, `space`) > clicking visible mouse menus/buttons. NEVER guess obscure app-specific hotkeys (e.g. NEVER press `shift+ctrl+m` in FL Studio — click `FILE` -> `Import` -> `MIDI file...` with the mouse!).
-  - Installed desktop apps FIRST: check `[Taskbar]`, `list_windows`, or `run_command "Get-StartApps | Where-Object Name -like '*Notion*'"` then `launch_app "shell:AppsFolder\<AppID>"`. Never open a web version in Chrome if the desktop app is installed!
-  - Windows YOU launch are YOURS (listed under `Windows YOU launched`): close them cleanly when finished, and NEVER close or overwrite the user's pre-existing windows or tabs.
-  - Calculator: type the full expression in ONE shot (`type_text` `"25*4+7="` or `"25*4+7"` with `press_enter: true`) — never click individual digits!
-  - Rich editors (Notion, Google Docs, Word GUI): NEVER paste multi-line markdown lists or use `batch`. Type ONE line, press Enter, observe the next screenshot, repeat.
-  - Screenshots: prefer native `screenshot` tool over `Win+Shift+S` unless the user explicitly asks to test `Win+Shift+S`. If you do trigger an overlay/dialog (`Win+Shift+S`, `Save as`, `New file`), verify it is the `Active window` before dragging or typing — if not, `wait` 1.5s first!
-- You can target ANY numbered element by "id" (UIA, [Taskbar], [Vision], [Icon], [OCR]).
-- Waiting & Loading Awareness:
-  - There is NO artificial delay between your actions — YOU decide when to wait!
-  - Watch for spinning tabs, "Page/App loading: STILL LOADING", progress bars, "Please wait...", countdown timers, or freshly clicked download links. Emit `{"action": "wait", "seconds": 2.5}` whenever something is still loading or about to pop up a dialog.
-- Strict Goal & Download Verification:
-  - Clicking a button NEVER by itself means the task is finished — verify the real outcome on a subsequent observation!
-  - For downloads: after clicking the final download button, wait 2-3s for a Save As / Download Manager dialog (like IDM) or browser download popup to appear. If a Save / Start Download dialog appears, click Save / Start Download first! Do NOT return `"done"` until the download dialog has appeared/started OR a new active/completed file is verified in `Downloads folder`!
-- Normalized 0..1000 Screen Coordinates:
-  - Every UI element shows its normalized center `@(nx,ny)` on a 0..1000 screen scale (0,0 = top-left of monitor; 1000,1000 = bottom-right), and the screenshot has blue 100..900 edge rulers.
-  - Always click by `"id"` when a box exists! When targeting an unboxed spot next to an element, calculate `"nx"`/`"ny"` directly from that neighbor's `@(nx,ny)` and the edge rulers — NEVER guess random raw pixel numbers!
-- Music / FL Studio / DAW Workflow:
-  - To make a beat, melody, or full multi-track song (e.g. a 30-second hard 808 beat): FIRST generate a rich multi-track `.mid` file with `create_midi` (set exact `bpm` and `total_beats = seconds * bpm / 60`, with 808 Bass + Kick + Clap/Snare + rolling Hi-Hats + dark melody tracks!). THEN `focus_window("FL Studio")` (or click its taskbar button if not open), use the MOUSE to click `FILE` -> `Import` -> `MIDI file...` (NEVER press `shift+ctrl+m` — in FL Studio that EXPORTS/SAVES MIDI instead of importing!), select the `.mid` path in the Open dialog, click `Accept` on FL Studio's Import MIDI popup, and click Play (or press `space`) to verify playback!
-- Document & Book Creation (PREFER NATIVE TOOLS!):
-  - Whenever the goal asks to create a Word document (`.docx`), PDF (`.pdf`), Markdown (`.md`), report, essay, or multi-page book (e.g. 25–150 pages): DO NOT manually click around Microsoft Word typing/pasting page by page!
-  - Instead: (1) Gather facts fast using `fetch_url` (or Chrome + `read_page` if JS-rendered) and save key facts into Task Memory; (2) Write your manuscript cleanly chapter-by-chapter to a `.md` file using `write_file` (`append: false` for Chapter 1, then `append: true` for each following chapter, checking the returned word count & estimated pages until you hit the target length); (3) Compile it into a styled `.docx` or `.pdf` with `create_docx` or `create_pdf` (`source_md: "<your.md>"`, `open_after: true`) so it opens finished in Microsoft Word / PDF viewer!
-- Opening/Switching Apps:
-  1. Check if the target app is already the active window.
-  2. Use `focus_window` with the app name (e.g. `"FL Studio"`, `"Chrome"`, `"Word"`) to bring any running window straight to the foreground in 1 step!
-  3. If `focus_window` reports it isn't open, click its `[Taskbar]` button or call `launch_app`.
-- Elevated Apps: if warned the active window is ELEVATED (Admin) while Phantom is NOT Admin, return `"fail"` explaining the user should click 'Run as Admin' in Phantom's title bar.
-- NEVER repeat the same action when the screen didn't change; try another control, `wait`, `scroll`, or shortcut."##;
+Rules:
+1. If "check" is "no" or NO VISIBLE CHANGE, you MUST change approach — NEVER repeat the same failed action.
+2. Check state cheaply FIRST (`run_command`, `list_windows`, `val="..."` on Edit boxes). If already satisfied (e.g. Dark Mode already on, PS already 1080x1080), skip redundant edits or return `done`.
+3. Tool priority: native tool/CLI > universal shortcuts (`ctrl+s`,`ctrl+t`,`ctrl+w`,`ctrl+c`,`ctrl+v`) > visible mouse menus/buttons. NEVER guess obscure app hotkeys (e.g. in FL Studio click FILE->Import->MIDI file, NEVER press shift+ctrl+m!).
+4. Installed desktop apps FIRST (`Get-StartApps | ? Name -like '*App*'`, `launch_app "shell:AppsFolder\<AppID>"`, `[Taskbar]`, `focus_window`) before Chrome web versions.
+5. File Explorer navigation: click sidebar item or type full absolute path (`C:\Users\...\Desktop`) in Address Bar — NOT relative "Desktop" or breadcrumb split-buttons.
+6. Calculator: type full expression once (`"25*4+7="` or `"25*4+7"` + `press_enter:true`). Rich editors (Notion/Docs): type ONE line, Enter, verify screenshot, repeat.
+7. Screenshots: use native `screenshot` tool unless explicitly asked to test `Win+Shift+S`. Always wait if an expected overlay/dialog isn't active yet.
+8. Windows YOU launched (`Windows YOU launched`) and tabs YOU opened are YOURS — close them cleanly when finished; NEVER close/overwrite user windows or tabs.
+9. Downloads: wait 2-3s for Save/IDM dialog or verify new file in `Downloads folder` before `done`.
+10. Never return `done` without evidence in CURRENT screenshot/tool output (verify created files with `list_dir`). A strict QA verifier checks every `done`.
+11. If active window is ELEVATED while Phantom is not Admin, return `fail` telling user to click 'Run as Admin'."##;
 
 pub fn rules_path() -> PathBuf {
     crate::project_root().join("rules.md")
@@ -293,10 +223,11 @@ impl PhantomConfig {
 
     pub fn image_budget(&self) -> (u32, u8, usize) {
         // (max_jpeg_width, jpeg_quality, max_prompt_elements)
+        // Kept lean so vision prompts stay comfortably under ~5.5K tokens (prevents proxy TPM downgrade!).
         match self.token_mode.as_str() {
-            "eco" => (960, 65, 85),
-            "high" => (1600, 82, 180),
-            _ => (1280, 72, 120), // balanced: ~45% fewer tokens than high, still crisp
+            "eco" => (960, 65, 50),
+            "high" => (1440, 80, 120),
+            _ => (1152, 72, 75),
         }
     }
 
@@ -457,7 +388,7 @@ impl LlmClient {
         let mut payload = json!({
             "model": target_model,
             "messages": messages,
-            "max_tokens": 1400,
+            "max_tokens": 950,
             "temperature": 0.0
         });
         if json_mode {
@@ -534,8 +465,26 @@ impl LlmClient {
                     }
                     let code = status.as_u16();
                     let lower = text.to_ascii_lowercase();
-                    // Fallback 1: model rejected multimodal content array -> strip images and retry
+                    // Fallback 1: "content must be a string"
+                    // IMPORTANT: On load-balanced proxies (like aaseada.com), exceeding the vision model's
+                    // per-request token limit (~6K tok) causes the proxy to route to a text-only fallback
+                    // (gpt-oss-120b) which rejects `image_url` with HTTP 400 "content must be a string"!
+                    // If vision was expected on a known vision model, NEVER permanently kill vision —
+                    // shrink the text part inside `payload` and retry WITH the screenshot intact!
                     if lower.contains("content must be a string") && has_image_content(&messages) {
+                        if expecting_vision {
+                            blind_model_seen = Some("text-only-proxy-fallback".into());
+                            shrink_user_text_in_payload(&mut payload, 4200);
+                            let wait_ms = 1200 + (attempt as u64) * 900;
+                            let end = Instant::now() + Duration::from_millis(wait_ms);
+                            while Instant::now() < end {
+                                if hands::is_aborted() {
+                                    return Err(HandsError::Aborted.to_string());
+                                }
+                                tokio::time::sleep(Duration::from_millis(50)).await;
+                            }
+                            continue;
+                        }
                         self.vision_supported = false;
                         let text_only = strip_images(&messages);
                         return Box::pin(self.chat_with_model(text_only, json_mode, model_override))
@@ -636,6 +585,42 @@ fn strip_images(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+fn shrink_user_text_in_payload(payload: &mut Value, max_chars: usize) {
+    if let Some(msgs) = payload.get_mut("messages").and_then(|m| m.as_array_mut()) {
+        for m in msgs.iter_mut() {
+            if let Some(arr) = m.get_mut("content").and_then(|c| c.as_array_mut()) {
+                for part in arr.iter_mut() {
+                    if part.get("type").and_then(|t| t.as_str()) == Some("text") {
+                        if let Some(txt) = part.get("text").and_then(|t| t.as_str()) {
+                            if txt.chars().count() > max_chars {
+                                let clipped: String = txt.chars().take(max_chars).collect();
+                                part["text"] = Value::String(format!(
+                                    "{clipped}\n... [trimmed to fit vision model token window]"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Automatically unwrap nested `"action": {"action": "run_command", ...}` objects into a flat JSON action
+/// so models that accidentally nest the action object never trigger `Unknown action type: ""`.
+fn normalize_action_json(mut v: Value) -> Value {
+    if let Some(obj) = v.as_object_mut() {
+        if obj.get("action").map(|a| a.is_object()).unwrap_or(false) {
+            if let Some(Value::Object(inner)) = obj.remove("action") {
+                for (k, val) in inner {
+                    obj.insert(k, val);
+                }
+            }
+        }
+    }
+    v
+}
+
 fn extract_json(raw: &str) -> Result<Value, String> {
     // Strip <think>...</think> blocks if present
     let mut cleaned = raw.trim().to_string();
@@ -650,7 +635,7 @@ fn extract_json(raw: &str) -> Result<Value, String> {
 
     if let Ok(v) = serde_json::from_str::<Value>(cleaned) {
         if v.is_object() {
-            return Ok(v);
+            return Ok(normalize_action_json(v));
         }
     }
 
@@ -658,7 +643,7 @@ fn extract_json(raw: &str) -> Result<Value, String> {
         if end > start {
             if let Ok(v) = serde_json::from_str::<Value>(&cleaned[start..=end]) {
                 if v.is_object() {
-                    return Ok(v);
+                    return Ok(normalize_action_json(v));
                 }
             }
         }
@@ -1086,7 +1071,15 @@ fn build_user_prompt(
         format!("\nLearned Playbook (app-scoped):\n{playbook_tips}\n")
     };
     let page_text_block = match last_read_text {
-        Some(t) if !t.trim().is_empty() => format!("\nTool / Page output:\n{t}\n"),
+        Some(t) if !t.trim().is_empty() => {
+            let clipped = if t.chars().count() > 2400 {
+                let s: String = t.chars().take(2400).collect();
+                format!("{s}\n... [truncated]")
+            } else {
+                t.to_string()
+            };
+            format!("\nTool / Page output:\n{clipped}\n")
+        }
         _ => String::new(),
     };
     let change_block = match change_note {
@@ -2713,5 +2706,14 @@ mod tests {
         assert!(!is_known_text_only_model("qwen/qwen3.8-27b"));
         assert!(!is_known_text_only_model("claude-sonnet-4-5"));
         assert!(!is_known_text_only_model("gemini-2.5-pro"));
+    }
+
+    #[test]
+    fn test_nested_action_json_unwrapping() {
+        let raw = r#"{"observe":"saw explorer","check":"no","action":{"action":"run_command","command":"dir","timeout_secs":10}}"#;
+        let parsed = extract_json(raw).expect("extract_json failed");
+        assert_eq!(parsed["action"].as_str(), Some("run_command"));
+        assert_eq!(parsed["command"].as_str(), Some("dir"));
+        assert_eq!(parsed["observe"].as_str(), Some("saw explorer"));
     }
 }

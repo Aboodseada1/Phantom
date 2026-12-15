@@ -11,7 +11,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 │                          Tauri 2 Desktop App                            │
 │  ┌──────────────────────────────┐   ┌────────────────────────────────┐  │
 │  │  Main Control Center (React) │   │ Fullscreen Spotlight (Hud.tsx) │  │
-│  │  - Mission Goal & Presets    │   │ - Dark vignette + bright mouse │  │
+│  │  - Mission Goal & Presets    │   │ - Full brightness (no dimming) │  │
 │  │  - Live Feed & Token Counter │   │ - Bottom-right animated pill   │  │
 │  │  - Vision/Controls/Mem/Click │   │ - set_ignore_cursor_events     │  │
 │  │  - Settings (Rules/ACE/Dev)  │   │ - WS_EX_TRANSPARENT|NOACTIVATE │  │
@@ -95,7 +95,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
   - Skeptical QA Verifier intercepts `done` (max 2 rejections, skipped on `dry_run`), checking screenshot + UI elements + recent tool outcomes + Downloads status + `owned_windows`.
   - `launch_app` diffs `list_windows()` before/after an `Esc`-abortable 1.5 s settle and persists newly opened windows in `owned_windows`.
   - Optional `planner_model` (`chat_with_model` override) engages automatically on Step 1, `idle_streak >= 2`, or `consecutive_errors >= 2`.
-- **Strict Blind-Model Proxy-Fallback Guard**: Inside `LlmClient::chat()`, detects when a proxy silently routes a vision request to a known text-only model (`openai/gpt-oss-120b`, `gpt-oss-20b`, etc.), retries up to 5× with abortable exponential backoff (~13.5 s), and refuses to execute blind actions if vision doesn't recover; bumped `max_tokens` to `1400` for rich JSON tool payloads.
+- **Strict Blind-Model Proxy-Fallback Guard & Vision Token Ceiling Protection**: Compact `SYSTEM_PROMPT` + lean element budgets (`eco`: 50, `balanced`: 75 @ 1152 px, `high`: 120 @ 1440 px) keep vision prompts safely under ~5.5K tokens so proxies never drop vision to text-only fallbacks. If a proxy still returns `"content must be a string"` or a known text-only model (`openai/gpt-oss-120b`, `gpt-oss-20b`), `LlmClient::chat_with_model()` never disables `vision_supported` — it shrinks text (`shrink_user_text_in_payload`), retries up to 5× with abortable backoff, and refuses blind actions. `extract_json()` also automatically unwraps nested `"action": {"action": "...", ...}` objects.
 - **Safe Multi-Line Typing**: `type_text` auto-selects-all (`Ctrl+A`) ONLY on single-line inputs (`height < 80 px`) matching address/search/file-name bars or ComboBoxes (or when `"clear": true` is explicitly passed) — never wiping multi-line Word/Notepad documents.
 - **Incremental Write Loop Exemption**: Consecutive `write_file` calls include a content length + prefix fingerprint in the repeat-action signature so writing sequential book chapters never trips a false `LOOP WARNING`.
 - **Resilient API Client**: `reqwest` with `rustls-tls`, automatic fallback when a model rejects `image_url` arrays or `response_format=json_object`, up to 4 exponential-backoff retries on 429/5xx/network errors, and `tokio::select!` for instant `Esc` abort mid-request.

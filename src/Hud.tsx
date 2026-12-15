@@ -303,31 +303,11 @@ export default function Hud() {
 
   return (
     <div className="fixed inset-0 w-screen h-screen pointer-events-none select-none overflow-hidden">
-      {/* Full-screen dark vignette where only the area around the cursor stays bright */}
-      <div
-        className="absolute inset-0"
-        style={{
-          background: `
-            radial-gradient(
-              circle 230px at ${cursor.x}px ${cursor.y}px,
-              rgba(0, 0, 0, 0) 0%,
-              rgba(4, 6, 14, 0.12) 45%,
-              rgba(4, 6, 14, 0.54) 100%
-            ),
-            radial-gradient(
-              ellipse 86% 86% at 50% 50%,
-              rgba(0, 0, 0, 0) 56%,
-              rgba(2, 4, 10, 0.62) 100%
-            )
-          `,
-        }}
-      />
-
-      {/* Subtle perimeter glow indicating Phantom is active */}
+      {/* Subtle perimeter border glow only — ZERO screen dimming, 100% full desktop brightness */}
       <div
         className="absolute inset-0 transition-shadow duration-300"
         style={{
-          boxShadow: `inset 0 0 40px 2px ${theme.aura}`,
+          boxShadow: `inset 0 0 16px 1px ${theme.aura}`,
         }}
       />
 

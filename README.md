@@ -43,8 +43,10 @@
   - Diffs `list_windows()` before/after `launch_app` (with `Esc`-abortable 1.5 s settle) and tracks Phantom-launched windows persistently in `owned_windows` so Phantom closes what it opened without touching user windows.
 - **Optional Dual-Model Planner (`PHANTOM_PLANNER_MODEL`)**:
   - Optional stronger planner model in Settings / `.env` automatically engaged on Step 1, when `idle_streak >= 2`, or after 2 consecutive errors (`chat_with_model` override).
-- **Strict Blind-Model Proxy-Fallback Guard (`brain.rs`)**:
-  - Detects when a load-balanced API proxy silently routes a vision request to a known text-only model (e.g. `openai/gpt-oss-120b` / `gpt-oss-20b`), backs off & retries up to 5× (~13.5 s, instant `Esc` abort), and **refuses to execute blind actions** if vision does not recover.
+- **Strict Blind-Model Proxy-Fallback Guard & Lean Vision Prompt (`brain.rs`)**:
+  - Keeps prompts lean (~3.4K–4.5K total tokens in `balanced` mode: `1152 px` JPEG + 75 elements + compact `SYSTEM_PROMPT`, cutting token burn ~45% and staying safely under ~6K per-request vision ceilings on free/rate-limited proxies).
+  - If a proxy still rejects an image payload (`"content must be a string"`) or routes to a blind text-only model (`openai/gpt-oss-120b` / `gpt-oss-20b`), Phantom **never silently disables vision** — it auto-trims text, retries up to 5× with abortable backoff, and refuses blind execution if vision does not recover.
+  - Automatically flattens nested `"action": {"action": "...", ...}` JSON payloads inside `extract_json()`.
 
 ### 3. 3-Layer Hybrid Vision (`capture.rs`, `eyes.rs`, `vision.rs`)
 1. **Layer 1 — Win32 UIA (`IUIAutomation`) + Windows 11 Taskbar (~30 ms)**:
@@ -60,8 +62,8 @@
    - Fuses OCR text onto OmniParser button boxes (`[Vision]`), preserves unnamed icon buttons (`[Icon]`), keeps non-numeric unmatched OCR text (`[OCR]`), and deduplicates against UIA via IoU & center-containment.
    - Auto-triggers when active window is elevated, has `< 10` UIA controls, `< 4%` interior area coverage, or `< 5` UIA controls in the content viewport below a 165 px browser toolbar.
 
-### 4. Fullscreen Spotlight Overlay & Bottom-Right Animated Status Pill (`Hud.tsx`, `styles.css`, `lib.rs`)
-- Replaces any intrusive top bar with a **fullscreen dark vignette** where **only the area around the real mouse cursor stays bright** (no cursor circle outline, DPI-scaled accurately via `devicePixelRatio`).
+### 4. Zero-Dimming Overlay & Bottom-Right Animated Status Pill (`Hud.tsx`, `styles.css`, `lib.rs`)
+- **Zero Screen Dimming**: Leaves your desktop at 100% full native brightness (removed the dark vignette), displaying only a razor-thin perimeter edge glow (`16 px`) plus the compact bottom-right animated status pill.
 - **Compact Bottom-Right Animated Status Pill** (`bottom-16 right-5`, sitting cleanly above the taskbar on any display/DPI):
   - **Auto-Transparent Execution**: Smoothly fades down to ghost-transparent (`opacity: 0.34`, `scale(0.96)`) while Phantom is actively executing actions (`Doing`), drops to ultra-transparent (`opacity: 0.12`) whenever the cursor moves within 240 px of the pill, and snaps crisp (`opacity: 0.95`) on `Done` / `Failed` / `Stopped` for 1.05 s before hiding.
   - **State-Specific GPU-Composited Animations**:
