@@ -20,6 +20,8 @@ Complete step-by-step log of every stage, architectural upgrade, and bug fix bui
   - Replaced `CreateTrueCondition()` with a native COM `CreatePropertyCondition(UIA_ControlTypePropertyId, VARIANT)` + `CreateOrCondition` tree filter across all 15 clickable control types and capped traversal at 800 elements.
 - **Browser Tab Isolation (`rules.md`, `brain.rs`)**:
   - Added an explicit rule forbidding Phantom from abandoning its newly created `Ctrl+T` tab or switching into any of the user's pre-existing tabs — even if the same website is already open in another tab.
+- **Bulletproof Zero-Ghost Shutdown (`lib.rs`, `App.tsx`)**:
+  - Added `shutdown_cleanly()` + `quit_app` command called directly by the `×` close button, `Alt+F4`, and `restart_as_admin`. Explicitly calls `win.destroy()` on all WebView2 windows (`main` + hidden `hud`), invokes `app.exit(0)`, and arms a 350 ms `std::process::exit(0)` failsafe so WebView2 COM or ONNX Runtime DLL teardown can never leave `phantom.exe` lingering in Task Manager.
 - **Verification**: Added `tools::tests::test_native_file_docx_and_pdf_tools` validating `write_file` (create + append), `read_file`, valid OOXML `.docx` ZIP contents, and valid `%PDF-` output via headless Edge.
 
 ## [v0.6] — Device Profiler, ACE Playbook, Clean Exit & Zero-Leak Hardening

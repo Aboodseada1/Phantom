@@ -410,7 +410,7 @@ export default function App() {
           </button>
           <button
             type="button"
-            onClick={() => appWindow.close()}
+            onClick={() => invoke("quit_app").catch(() => appWindow.close())}
             aria-label="Close"
             className="w-8 h-7 flex items-center justify-center rounded text-slate-400 hover:text-white hover:bg-rose-500/80 transition-colors cursor-pointer"
           >

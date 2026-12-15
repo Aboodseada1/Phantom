@@ -102,6 +102,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 | `get_config` / `save_config` | `PhantomConfig` | `PhantomConfig` / `()` | Read/write `.env` |
 | `get_rules` / `save_rules` | `content: String` | `String` / `()` | Read/write `rules.md` |
 | `get_playbook` / `save_playbook` | `content: String` | `String` / `()` | Read/write `playbook.md` |
+| `quit_app` | *(none)* | `()` | Destroy all WebView2 windows (`main` + `hud`) and exit cleanly with 350 ms failsafe |
 | `fetch_models` | `config?` | `Vec<ModelInfo>` | Query `GET /models` from configured endpoint |
 | `observe_once` | `delay_ms, detect_mode, hide_self` | `ObservationSummary` | One-shot capture & 3-layer inspection |
 | `start_goal` | `goal, dry_run, config` | `()` | Launch async agent loop + fullscreen spotlight |
@@ -118,7 +119,7 @@ Technical deep-dive into every module, Win32/WinRT/ONNX pipeline, Tauri IPC comm
 ---
 
 ## Lifecycle & Memory Guarantees
-- **Clean Exit**: Closing `"main"` triggers `hands::trigger_abort()`, hides/shrinks `"hud"`, and calls `app.exit(0)` (zero zombie processes).
+- **Clean Exit (`shutdown_cleanly`)**: Clicking `×` (`quit_app`), pressing `Alt+F4`, or calling `restart_as_admin` triggers `hands::trigger_abort()`, explicitly destroys every WebView2 window (`main` + `hud`) so child `msedgewebview2.exe` processes terminate immediately, calls `app.exit(0)`, and arms a 350 ms failsafe `std::process::exit(0)` so WebView2 COM / ONNX Runtime teardown can never leave a ghost `phantom.exe` in Task Manager.
 - **Idle VRAM/RAM**: Hidden `"hud"` window shrinks to `1×1` so WebView2 drops its fullscreen GPU swapchain.
 - **Bounded Multi-Hour Runs**:
   - React feed strips `observation`/`memory` payloads from past items and caps at 150 entries.

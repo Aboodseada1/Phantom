@@ -218,6 +218,26 @@ fn get_rules() -> String {
     brain::load_user_rules()
 }
 
+fn shutdown_cleanly(app: &AppHandle) {
+    hands::trigger_abort();
+    RUNNING.store(false, Ordering::SeqCst);
+    // Destroy every WebView2 window explicitly so their child msedgewebview2.exe processes exit immediately.
+    for (_, win) in app.webview_windows() {
+        let _ = win.destroy();
+    }
+    app.exit(0);
+    // Failsafe watchdog: if ONNX Runtime / WebView2 COM teardown hangs >350ms, terminate process cleanly.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(350));
+        std::process::exit(0);
+    });
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    shutdown_cleanly(&app);
+}
+
 #[tauri::command]
 fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("Failed getting exe path: {e}"))?;
@@ -247,7 +267,7 @@ fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     if (res.0 as isize) <= 32 {
         return Err("UAC elevation was cancelled or failed.".into());
     }
-    app.exit(0);
+    shutdown_cleanly(&app);
     Ok(())
 }
 
@@ -519,16 +539,14 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Exit the entire process cleanly when the main window closes so the hidden HUD
-            // window never leaves a zombie phantom.exe running in the background.
+            // Exit the entire process cleanly when the main window closes so neither the hidden HUD
+            // window nor WebView2/ONNX teardown can ever leave a ghost phantom.exe in Task Manager.
             if window.label() == "main" {
                 if matches!(
                     event,
                     tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed
                 ) {
-                    hands::trigger_abort();
-                    hide_hud(window.app_handle());
-                    window.app_handle().exit(0);
+                    shutdown_cleanly(window.app_handle());
                 }
             }
         })
@@ -541,6 +559,7 @@ pub fn run() {
             save_rules,
             get_playbook,
             save_playbook,
+            quit_app,
             restart_as_admin,
             fetch_models,
             observe_once,
